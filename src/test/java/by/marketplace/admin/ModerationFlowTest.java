@@ -245,6 +245,7 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
                 ProblemDetail.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(response.getBody().getProperties().get("errorCode")).isEqualTo(ErrorCode.UNAUTHORIZED.getCode());
     }
 
     @Test
@@ -256,6 +257,8 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
                 ProblemDetail.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(response.getBody().getProperties().get("errorCode")).isEqualTo(ErrorCode.FORBIDDEN.getCode());
+
     }
 
     @Test

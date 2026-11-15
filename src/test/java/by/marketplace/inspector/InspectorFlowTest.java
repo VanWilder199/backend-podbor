@@ -5,6 +5,7 @@ import by.marketplace.TestNotificationSender;
 import by.marketplace.inspector.dto.InspectorDto;
 import by.marketplace.inspector.dto.RegisterInspectorRequest;
 import by.marketplace.jooq.Tables;
+import by.marketplace.shared.exception.ErrorCode;
 import by.marketplace.utils.InspectorUtils;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,9 +45,10 @@ public class InspectorFlowTest extends AbstractIntegrationTest {
 
         var authResponse = restTemplate.getForEntity(
                 "/inspector/",
-                InspectorDto.class
+                ProblemDetail.class
         );
         assertThat(authResponse.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(authResponse.getBody().getProperties().get("errorCode")).isEqualTo(ErrorCode.UNAUTHORIZED.getCode());
     }
 
     @Test
@@ -137,7 +139,7 @@ public class InspectorFlowTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void getInspectorAuthFlowTestFail() throws Exception {
+    void inspectorAuth_withInvalidHash_shouldReturnTelegramAuthInvalid() throws Exception {
 
         String data = InspectorUtils.buildValidInitData(System.currentTimeMillis() / 1000);
 
@@ -146,26 +148,35 @@ public class InspectorFlowTest extends AbstractIntegrationTest {
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-Telegram-Data", invalidData);
 
-        var request = new RegisterInspectorRequest(InspectorUtils.FIRST_NAME,"375291234567", "test@test.com");
-
-        dsl.insertInto(INSPECTORS)
-                .set(INSPECTORS.TELEGRAM_USER_ID, InspectorUtils.USER_ID)
-                .set(INSPECTORS.FULL_NAME, request.fullName())
-                .set(INSPECTORS.PHONE, request.phone())
-                .set(INSPECTORS.EMAIL, request.email())
-                .returning()
-                .fetchOptional();
-
-        HttpEntity<RegisterInspectorRequest> requestHttpEntity = new HttpEntity<>(request,headers);
-
-        ResponseEntity<InspectorDto> response = restTemplate.exchange(
+        ResponseEntity<ProblemDetail> response = restTemplate.exchange(
                 "/inspector/",
                 HttpMethod.GET,
-                requestHttpEntity,
-                InspectorDto.class
+                new HttpEntity<>(headers),
+                ProblemDetail.class
         );
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(response.getBody().getProperties().get("errorCode")).isEqualTo(ErrorCode.TELEGRAM_AUTH_INVALID.getCode());
+    }
+
+
+    @Test
+    void inspectorAuth_withExpiredAuthDate_shouldReturnTelegramAuthExpired() throws Exception {
+
+        String data = InspectorUtils.buildValidInitData(System.currentTimeMillis() / 1000 - 2 * 24 * 3600);
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Telegram-Data", data);
+
+        ResponseEntity<ProblemDetail> response = restTemplate.exchange(
+                "/inspector/",
+                HttpMethod.GET,
+                new HttpEntity<>(headers),
+                ProblemDetail.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(response.getBody().getProperties().get("errorCode")).isEqualTo(ErrorCode.TELEGRAM_AUTH_EXPIRED.getCode());
     }
 
 }

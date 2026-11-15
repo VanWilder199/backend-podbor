@@ -5,8 +5,11 @@ import by.marketplace.auth.JwtAuthFilter;
 import by.marketplace.auth.service.JwtService;
 import by.marketplace.inspector.TelegramAuthFilter;
 import by.marketplace.inspector.TelegramInitDataValidator;
+import by.marketplace.shared.exception.AppException;
+import by.marketplace.shared.exception.ErrorCode;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -19,6 +22,9 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.servlet.HandlerExceptionResolver;
+
+import static by.marketplace.inspector.TelegramAuthFilter.ERROR_NAME;
 
 @Slf4j
 @Configuration
@@ -82,18 +88,20 @@ public class SecurityConfig {
     }
 
     @Bean
-    public AccessDeniedHandler accessDeniedHandler() {
+    public AccessDeniedHandler accessDeniedHandler(@Qualifier("handlerExceptionResolver")HandlerExceptionResolver handlerExceptionResolver) {
         return (request, response, ex) -> {
             log.warn("Access denied: path={} principal={}", request.getRequestURI(), request.getUserPrincipal());
-            response.sendError(HttpServletResponse.SC_FORBIDDEN);
+            handlerExceptionResolver.resolveException(request,response,null, new AppException(ErrorCode.FORBIDDEN));
         };
     }
 
     @Bean
-    public AuthenticationEntryPoint authenticationEntryPoint() {
+    public AuthenticationEntryPoint authenticationEntryPoint(@Qualifier("handlerExceptionResolver")HandlerExceptionResolver handlerExceptionResolver) {
         return (request, response, authException) -> {
+            Object error = request.getAttribute(ERROR_NAME);
+            ErrorCode code = error instanceof ErrorCode ? (ErrorCode) error : ErrorCode.UNAUTHORIZED;
             log.debug("Authentication required: path={}", request.getRequestURI());
-            response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+           handlerExceptionResolver.resolveException(request,response,null, new AppException(code));
         };
     }
 
