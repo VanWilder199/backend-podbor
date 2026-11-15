@@ -19,7 +19,7 @@ public class AdminController {
         this.adminAuthService = adminAuthService;
     }
 
-    @GetMapping("/")
+    @GetMapping("/me")
     public ResponseEntity<AdminDto> getAdmin(@AuthenticationPrincipal UUID adminId) {
         return ResponseEntity.ok(adminAuthService.getCurrentAdmin(adminId));
     }

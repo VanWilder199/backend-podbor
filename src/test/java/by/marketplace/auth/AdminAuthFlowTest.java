@@ -194,7 +194,7 @@ public class AdminAuthFlowTest extends AbstractIntegrationTest {
 
     @Test
     void adminMe_shouldReturnUnauthorized_withoutToken() {
-        var response = restTemplate.getForEntity("/admin/", Void.class);
+        var response = restTemplate.getForEntity("/admin/me", Void.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
@@ -209,7 +209,7 @@ public class AdminAuthFlowTest extends AbstractIntegrationTest {
         HttpEntity<Void> requestEntity = new HttpEntity<>(headers);
 
         var response = restTemplate.exchange(
-                "/admin/",
+                "/admin/me",
                 HttpMethod.GET,
                 requestEntity,
                 ProblemDetail.class
@@ -244,7 +244,7 @@ public class AdminAuthFlowTest extends AbstractIntegrationTest {
         HttpEntity<Void> requestEntity = new HttpEntity<>(headers);
 
         var response = restTemplate.exchange(
-                "/admin/",
+                "/admin/me",
                 HttpMethod.GET,
                 requestEntity,
                 AdminDto.class
