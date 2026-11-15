@@ -11,6 +11,7 @@ import by.marketplace.purchase.bepaid.BePaidClient;
 import by.marketplace.purchase.bepaid.BePaidWebhookPayload;
 import by.marketplace.purchase.dto.InitiatePurchaseResponse;
 import by.marketplace.purchase.dto.PurchaseDto;
+import by.marketplace.purchase.enums.PurchaseStatus;
 import by.marketplace.purchase.service.PayoutService;
 import by.marketplace.purchase.service.PurchaseService;
 import by.marketplace.shared.exception.AppException;
@@ -84,7 +85,7 @@ public class PurchaseServiceImpl implements PurchaseService {
         PurchasesRecord existsPurchases = dslContext.selectFrom(PURCHASES)
                 .where(PURCHASES.BUYER_ID.eq(buyerId))
                 .and(PURCHASES.REPORT_ID.eq(reportId))
-                .and(PURCHASES.STATUS.in("pending", "paid"))
+                .and(PURCHASES.STATUS.in(PurchaseStatus.PENDING.getCode(), PurchaseStatus.PAID.getCode()))
                 .fetchOne();
 
         if (existsPurchases != null) {
@@ -95,7 +96,7 @@ public class PurchaseServiceImpl implements PurchaseService {
                 .set(PURCHASES.BUYER_ID, buyerId)
                 .set(PURCHASES.REPORT_ID, reportId)
                 .set(PURCHASES.AMOUNT_BYN, report.get(REPORTS.PRICE_BYN))
-                .set(PURCHASES.STATUS, "pending")
+                .set(PURCHASES.STATUS, PurchaseStatus.PENDING.getCode())
                 .returning(PURCHASES.ID)
                 .fetchOne()
                 .getId();
@@ -112,7 +113,7 @@ public class PurchaseServiceImpl implements PurchaseService {
         } catch (AppException e) {
             log.warn("Checkout creation failed, purchase marked failed: purchaseId={}, reportId={}", purchaseId, reportId);
             dslContext.update(PURCHASES)
-                    .set(PURCHASES.STATUS, "failed")
+                    .set(PURCHASES.STATUS, PurchaseStatus.FAILED.getCode())
                     .where(PURCHASES.ID.eq(purchaseId))
                     .execute();
             throw e;
@@ -183,7 +184,7 @@ public class PurchaseServiceImpl implements PurchaseService {
             applySuccessfulPayment(purchasesRecord);
         } else if ("failed".equals(status) || "expired".equals(status)) {
             dslContext.update(PURCHASES)
-                    .set(PURCHASES.STATUS, "failed")
+                    .set(PURCHASES.STATUS, PurchaseStatus.FAILED.getCode())
                     .where(PURCHASES.ID.eq(purchasesRecord.getId()))
                     .execute();
             log.info("Purchase marked failed: purchaseId={}, bepaidUid={}, bepaidStatus={}, previousStatus={}",
@@ -274,7 +275,7 @@ public class PurchaseServiceImpl implements PurchaseService {
         String previousStatus = purchase.getStatus();
 
         dslContext.update(PURCHASES)
-                .set(PURCHASES.STATUS, "paid")
+                .set(PURCHASES.STATUS, PurchaseStatus.PAID.getCode())
                 .set(PURCHASES.PAID_AT, OffsetDateTime.now())
                 .where(PURCHASES.ID.eq(purchase.getId()))
                 .execute();
@@ -283,7 +284,7 @@ public class PurchaseServiceImpl implements PurchaseService {
                 purchase.getId(), purchase.getReportId(), purchase.getBuyerId(),
                 report.getInspectorId(), purchase.getAmountByn(), previousStatus);
 
-        if (!"pending".equals(previousStatus)) {
+        if (!PurchaseStatus.PENDING.getCode().equals(previousStatus)) {
             log.warn("Payment applied to purchase in unexpected status: purchaseId={}, previousStatus={}",
                     purchase.getId(), previousStatus);
         }

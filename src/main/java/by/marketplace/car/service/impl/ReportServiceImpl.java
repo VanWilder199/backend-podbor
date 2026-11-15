@@ -14,6 +14,7 @@ import org.jooq.impl.DSL;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -103,6 +104,11 @@ public class ReportServiceImpl implements ReportService {
 
         insert.execute();
 
+        dslContext.update(REPORTS)
+                .set(REPORTS.UPDATED_AT, OffsetDateTime.now())
+                .where(REPORTS.ID.eq(reportId))
+                .execute();
+
         log.debug("Report section updated: reportId={}, sectionId={}, inspectorId={}, itemsCount={}",
                 reportId, sectionId, inspectorId, request.items().size());
     }
@@ -146,6 +152,11 @@ public class ReportServiceImpl implements ReportService {
 
         insert.execute();
 
+        dslContext.update(REPORTS)
+                .set(REPORTS.UPDATED_AT, OffsetDateTime.now())
+                .where(REPORTS.ID.eq(reportid))
+                .execute();
+
         log.debug("Paint measurements updated: reportId={}, inspectorId={}, itemsCount={}",
                 reportid, inspectorId, request.measurements().size());
     }
@@ -157,6 +168,7 @@ public class ReportServiceImpl implements ReportService {
         dslContext.update(REPORTS)
                 .set(REPORTS.CONCLUSION_TEXT, request.conclusionText())
                 .set(REPORTS.PRICE_BYN, request.priceByn())
+                .set(REPORTS.UPDATED_AT, OffsetDateTime.now())
                 .where(REPORTS.ID.eq(reportid))
                 .execute();
 
@@ -204,6 +216,7 @@ public class ReportServiceImpl implements ReportService {
 
         dslContext.update(REPORTS)
                 .set(REPORTS.STATUS, "pending_review")
+                .set(REPORTS.SUBMITTED_AT, OffsetDateTime.now())
                 .where(REPORTS.ID.eq(reportid))
                 .execute();
 
@@ -246,10 +259,12 @@ public class ReportServiceImpl implements ReportService {
         List<ReportSectionItemRecord> items = dslContext
                 .selectFrom(REPORT_SECTION_ITEM)
                 .where(REPORT_SECTION_ITEM.SECTION_ID.in(sectionIds))
+                .orderBy(REPORT_SECTION_ITEM.ORDER_NO)
                 .fetch();
 
         List<ReportMediaRecord> media = dslContext.selectFrom(REPORT_MEDIA)
                 .where(REPORT_MEDIA.REPORT_ID.eq(report.getId()))
+                .orderBy(REPORT_MEDIA.ORDER_NO)
                 .fetch();
 
 

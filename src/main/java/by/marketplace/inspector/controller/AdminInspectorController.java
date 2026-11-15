@@ -19,7 +19,7 @@ public class AdminInspectorController {
 
     private final InspectorService inspectorService;
 
-    @GetMapping
+    @GetMapping("/me")
     public ResponseEntity<List<InspectorDto>> list(@RequestParam(required = false) String status) {
         return ResponseEntity.ok(inspectorService.listInspectors(status));
     }

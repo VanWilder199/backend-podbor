@@ -6,6 +6,7 @@ import by.marketplace.admin.dto.AdminReportDetailDto;
 import by.marketplace.admin.dto.DeleteReportRequest;
 import by.marketplace.admin.dto.ModerationQueueItemDto;
 import by.marketplace.admin.dto.ReviseReportRequest;
+import by.marketplace.jooq.tables.records.ReportRequestsRecord;
 import by.marketplace.shared.exception.ErrorCode;
 import by.marketplace.auth.service.JwtService;
 import by.marketplace.car.AvByParser;
@@ -67,6 +68,7 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
     private static final String ADMIN_EMAIL = "admin@example.com";
     private static final String ADMIN_PASSWORD = "password";
     private static final String ADMIN_TOTP_SECRET = "secret";
+    private static final long REPORT_PRICE_BYN = 150000L;
 
     private final TestRestTemplate restTemplate;
     private final DSLContext dsl;
@@ -171,7 +173,7 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
 
         uploadAndConfirmVideo(reportId, inspectorHeaders);
 
-        var conclusion = new UpdateConclusionRequest("Good condition overall", 150000L);
+        var conclusion = new UpdateConclusionRequest("Good condition overall", REPORT_PRICE_BYN);
         ResponseEntity<Void> conclusionResponse = restTemplate.exchange(
                 "/inspector/reports/{reportId}/conclusion",
                 HttpMethod.PUT,
@@ -271,13 +273,154 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
 
         List<ModerationQueueItemDto> queue = Arrays.asList(response.getBody());
         assertThat(queue)
-                .extracting(ModerationQueueItemDto::reportId)
+                .extracting(item -> item.report().id())
                 .contains(reportId);
+
+        ModerationQueueItemDto item = queue.stream()
+                .filter(i -> i.report().id().equals(reportId))
+                .findFirst()
+                .orElseThrow();
+
+        ReportsRecord report = dsl.selectFrom(REPORTS)
+                .where(REPORTS.ID.eq(reportId))
+                .fetchOne();
+
+        assertThat(item.report().priceByn()).isEqualTo(REPORT_PRICE_BYN);
+        assertThat(item.report().versionNo()).isEqualTo(1);
+        assertThat(item.report().submittedAt()).isNotNull();
+        assertThat(item.report().resubmitted()).isFalse();
+
+        assertThat(item.car().id()).isEqualTo(report.getCarId());
+        assertThat(item.car().vin()).isEqualTo("12345678901234567");
+        assertThat(item.car().make()).isEqualTo("Toyota");
+        assertThat(item.car().model()).isEqualTo("Camry");
+        assertThat(item.car().year()).isEqualTo(2020);
+
+        assertThat(item.inspector().id()).isEqualTo(report.getInspectorId());
+        assertThat(item.inspector().fullName()).isEqualTo(InspectorUtils.FIRST_NAME);
+        assertThat(item.inspector().status()).isNotBlank();
+    }
+
+    @Test
+    void queue_afterRevisionAndResubmit_shouldMarkResubmitted() throws Exception {
+        UUID reportId = createPendingReviewReport();
+
+        restTemplate.exchange(
+                "/admin/reports/{id}/revise",
+                HttpMethod.POST,
+                new HttpEntity<>(new ReviseReportRequest("Нужно больше фото"), adminHeaders()),
+                Void.class,
+                reportId);
+
+        ResponseEntity<Void> submit = restTemplate.exchange(
+                "/inspector/reports/{reportId}/submit",
+                HttpMethod.POST,
+                new HttpEntity<>(inspectorHeaders()),
+                Void.class,
+                reportId);
+        assertThat(submit.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+
+        ResponseEntity<ModerationQueueItemDto[]> response = restTemplate.exchange(
+                "/admin/reports/queue",
+                HttpMethod.GET,
+                new HttpEntity<>(adminHeaders()),
+                ModerationQueueItemDto[].class);
+
+        assertThat(Arrays.asList(response.getBody()))
+                .filteredOn(i -> i.report().id().equals(reportId))
+                .singleElement()
+                .satisfies(i -> assertThat(i.report().resubmitted()).isTrue());
     }
 
     @Test
     void getReportDetail_withAdminJwt_shouldReturnReportAndEmptyHistory() throws Exception {
         UUID reportId = createPendingReviewReport();
+        UUID reportId2 = createPendingReviewReport();
+
+        UUID buyerId = dsl.insertInto(USERS)
+                .set(USERS.EMAIL, "buyer@example.com")
+                .returning(USERS.ID)
+                .fetchOne(USERS.ID);
+
+        insertPurchase(reportId, buyerId, "paid", "token1");
+        insertPurchase(reportId2, buyerId, "pending", "token1");
+
+        ResponseEntity<AdminReportDetailDto> response = restTemplate.exchange(
+                "/admin/reports/{id}",
+                HttpMethod.GET,
+                new HttpEntity<>(adminHeaders()),
+                AdminReportDetailDto.class,
+                reportId);
+
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        AdminReportDetailDto body = response.getBody();
+        assertThat(body).isNotNull();
+        assertThat(body.report()).isNotNull();
+        assertThat(body.paidPurchasesCount()).isEqualTo(1);
+        assertThat(body.history()).isEmpty();
+
+        ReportsRecord report = dsl.selectFrom(REPORTS)
+                .where(REPORTS.ID.eq(reportId))
+                .fetchOne();
+
+        assertThat(body.status()).isEqualTo(ReportStatus.PENDING_REVIEW.getCode());
+        assertThat(body.versionNo()).isEqualTo(1);
+        assertThat(body.inspectorId()).isEqualTo(report.getInspectorId());
+
+        assertThat(body.createdAt()).isNotNull();
+        assertThat(body.submittedAt()).isNotNull();
+        assertThat(body.deletedAt()).isNull();
+
+        assertThat(body.report().globalMedia()).hasSize(1);
+        var video = body.report().globalMedia().get(0);
+        assertThat(video.kind()).isEqualTo("VIDEO");
+        assertThat(video.url()).isNotBlank().contains("reports/" + reportId + "/clip.mp4");
+
+        var car = dsl.selectFrom(CARS)
+                .where(CARS.ID.eq(report.getCarId()))
+                .fetchOne();
+
+        assertThat(body.car()).isNotNull();
+        assertThat(body.car().id()).isEqualTo(car.getId());
+        assertThat(body.car().vin()).isEqualTo(car.getVin());
+        assertThat(body.car().make()).isEqualTo(car.getMake());
+        assertThat(body.car().model()).isEqualTo(car.getModel());
+        assertThat(body.car().year()).isEqualTo(car.getYear());
+        assertThat(body.car().avbyListingUrl()).isEqualTo(car.getAvbyListingUrl());
+
+        var inspector = dsl.selectFrom(INSPECTORS)
+                .where(INSPECTORS.ID.eq(report.getInspectorId()))
+                .fetchOne();
+
+        assertThat(body.inspector()).isNotNull();
+        assertThat(body.inspector().id()).isEqualTo(inspector.getId());
+        assertThat(body.inspector().fullName()).isEqualTo(inspector.getFullName());
+        assertThat(body.inspector().phone()).isEqualTo(inspector.getPhone());
+        assertThat(body.inspector().email()).isEqualTo(inspector.getEmail());
+        assertThat(body.inspector().status()).isEqualTo(inspector.getStatus());
+        assertThat(body.company()).isNull();
+    }
+
+    @Test
+    void getReportDetail_withInspectorCompany_shouldReturnCompany() throws Exception {
+        UUID reportId = createPendingReviewReport();
+        UUID inspectorId = dsl.select(REPORTS.INSPECTOR_ID)
+                .from(REPORTS)
+                .where(REPORTS.ID.eq(reportId))
+                .fetchOne(REPORTS.INSPECTOR_ID);
+
+        UUID companyId = dsl.insertInto(INSPECTOR_COMPANIES)
+                .set(INSPECTOR_COMPANIES.NAME, "Test Company")
+                .set(INSPECTOR_COMPANIES.CITY, "Minsk")
+                .set(INSPECTOR_COMPANIES.LOGO_URL, "https://example.com/logo.png")
+                .returning(INSPECTOR_COMPANIES.ID)
+                .fetchOne(INSPECTOR_COMPANIES.ID);
+
+        dsl.update(INSPECTORS)
+                .set(INSPECTORS.COMPANY_ID, companyId)
+                .where(INSPECTORS.ID.eq(inspectorId))
+                .execute();
 
         ResponseEntity<AdminReportDetailDto> response = restTemplate.exchange(
                 "/admin/reports/{id}",
@@ -287,9 +430,54 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
                 reportId);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().report()).isNotNull();
-        assertThat(response.getBody().history()).isEmpty();
+        var company = response.getBody().company();
+        assertThat(company).isNotNull();
+        assertThat(company.id()).isEqualTo(companyId);
+        assertThat(company.name()).isEqualTo("Test Company");
+        assertThat(company.city()).isEqualTo("Minsk");
+        assertThat(company.logoUrl()).isEqualTo("https://example.com/logo.png");
+    }
+
+    @Test
+    void getReportDetail_whenInspectorMissing_shouldReturnInspectorNotFound() throws Exception {
+        UUID reportId = createPendingReviewReport();
+
+        dsl.update(REPORTS)
+                .set(REPORTS.INSPECTOR_ID, (UUID) null)
+                .where(REPORTS.ID.eq(reportId))
+                .execute();
+
+        ResponseEntity<ProblemDetail> response = restTemplate.exchange(
+                "/admin/reports/{id}",
+                HttpMethod.GET,
+                new HttpEntity<>(adminHeaders()),
+                ProblemDetail.class,
+                reportId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(response.getBody().getProperties().get("errorCode"))
+                .isEqualTo(ErrorCode.INSPECTOR_NOT_FOUND.toString());
+    }
+
+    @Test
+    void getReportDetail_whenCarMissing_shouldReturnCarNotFound() throws Exception {
+        UUID reportId = createPendingReviewReport();
+
+        dsl.update(REPORTS)
+                .set(REPORTS.CAR_ID, (UUID) null)
+                .where(REPORTS.ID.eq(reportId))
+                .execute();
+
+        ResponseEntity<ProblemDetail> response = restTemplate.exchange(
+                "/admin/reports/{id}",
+                HttpMethod.GET,
+                new HttpEntity<>(adminHeaders()),
+                ProblemDetail.class,
+                reportId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(response.getBody().getProperties().get("errorCode"))
+                .isEqualTo(ErrorCode.CAR_NOT_FOUND.toString());
     }
 
     @Test
@@ -336,6 +524,111 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
         assertThat(notificationSender.getMessages()).containsExactly(
                 "test@test.com: Ваш отчёт одобрен и опубликован",
                 "buyer@example.com: Ваш запрос на отчёт был одобрен"
+        );
+    }
+
+    @Test
+    void  approveReport_shouldMarkRequestsNotified_andNotNotifyTwice() throws Exception {
+        UUID reportId = createPendingReviewReport();
+
+        // покупатель должен существовать ДО approve — approve читает report_requests внутри себя
+        ReportsRecord report = dsl.selectFrom(REPORTS)
+                .where(REPORTS.ID.eq(reportId))
+                .fetchOne();
+
+        UUID buyerId = dsl.insertInto(USERS)
+                .set(USERS.EMAIL, "buyer@example.com")
+                .returning(USERS.ID)
+                .fetchOne(USERS.ID);
+
+        UUID buyerId2 = dsl.insertInto(USERS)
+                .set(USERS.EMAIL, "buyer2@example.com")
+                .returning(USERS.ID)
+                .fetchOne(USERS.ID);
+
+        dsl.insertInto(REPORT_REQUESTS)
+                .set(REPORT_REQUESTS.CAR_ID, report.getCarId())
+                .set(REPORT_REQUESTS.BUYER_ID, buyerId)
+                .set(REPORT_REQUESTS.EMAIL, "buyer@example.com")
+                .execute();
+
+        dsl.insertInto(REPORT_REQUESTS)
+                .set(REPORT_REQUESTS.CAR_ID, report.getCarId())
+                .set(REPORT_REQUESTS.BUYER_ID, buyerId2)
+                .set(REPORT_REQUESTS.EMAIL, "buyer2@example.com")
+                .execute();
+
+        ResponseEntity<AdminReportDetailDto> detailBefore = restTemplate.exchange(
+                "/admin/reports/{id}",
+                HttpMethod.GET,
+                new HttpEntity<>(adminHeaders()),
+                AdminReportDetailDto.class,
+                reportId);
+
+        assertThat(detailBefore.getBody().waitingBuyersCount()).isEqualTo(2);
+
+        ResponseEntity<Void> response = restTemplate.exchange(
+                "/admin/reports/{id}/approve",
+                HttpMethod.POST,
+                new HttpEntity<>(adminHeaders()),
+                Void.class,
+                reportId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ReportsRecord approved = dsl.selectFrom(REPORTS)
+                .where(REPORTS.ID.eq(reportId))
+                .fetchOne();
+
+        var reportRequests = dsl.selectFrom(REPORT_REQUESTS)
+                .where(REPORT_REQUESTS.CAR_ID.eq(report.getCarId()))
+                .fetch();
+
+        ModerationLogRecord moderationLog = dsl.selectFrom(MODERATION_LOG)
+                .where(MODERATION_LOG.REPORT_ID.eq(reportId))
+                .fetchOne();
+
+        assertThat(reportRequests).hasSize(2);
+        reportRequests.forEach(r -> assertThat(r.getNotifiedAt()).isNotNull());
+
+        assertThat(approved.getStatus()).isEqualTo(ReportStatus.PUBLISHED.getCode());
+        assertThat(moderationLog.getAction()).isEqualTo("approve");
+        assertThat(moderationLog.getReportId()).isEqualTo(reportId);
+
+        assertThat(notificationSender.getMessages()).containsExactlyInAnyOrder(
+                "test@test.com: Ваш отчёт одобрен и опубликован",
+                "buyer@example.com: Ваш запрос на отчёт был одобрен",
+                "buyer2@example.com: Ваш запрос на отчёт был одобрен"
+        );
+
+        ResponseEntity<AdminReportDetailDto> response2 = restTemplate.exchange(
+                "/admin/reports/{id}",
+                HttpMethod.GET,
+                new HttpEntity<>(adminHeaders()),
+                AdminReportDetailDto.class,
+                reportId);
+
+        assertThat(response2.getBody().waitingBuyersCount()).isZero();
+
+        // второй отчёт по той же машине: уже уведомлённым покупателям письма повторно не уходят
+        notificationSender.getMessages().clear();
+
+        UUID secondReportId = createPendingReviewReport();
+        ReportsRecord secondReport = dsl.selectFrom(REPORTS)
+                .where(REPORTS.ID.eq(secondReportId))
+                .fetchOne();
+        assertThat(secondReport.getCarId()).isEqualTo(report.getCarId());
+
+        ResponseEntity<Void> secondApprove = restTemplate.exchange(
+                "/admin/reports/{id}/approve",
+                HttpMethod.POST,
+                new HttpEntity<>(adminHeaders()),
+                Void.class,
+                secondReportId);
+
+        assertThat(secondApprove.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(notificationSender.getMessages()).containsExactly(
+                "test@test.com: Ваш отчёт одобрен и опубликован"
         );
     }
 
@@ -459,6 +752,7 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
                 AdminReportDetailDto.class,
                 reportId);
         assertThat(adminGet.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(adminGet.getBody().deletedAt()).isNotNull();
 
         // инспектор получил уведомление о удалении
         assertThat(notificationSender.getMessages()).containsExactly(
@@ -476,4 +770,16 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
         assertThat(secondDelete.getBody().getProperties().get("errorCode"))
                 .isEqualTo(ErrorCode.REPORT_ALREADY_DELETED.toString());
     }
+
+    private UUID insertPurchase(UUID reportId, UUID buyerId, String status, String token) {
+        return dsl.insertInto(PURCHASES)
+                .set(PURCHASES.REPORT_ID, reportId)
+                .set(PURCHASES.BUYER_ID, buyerId)
+                .set(PURCHASES.STATUS, status)
+                .set(PURCHASES.AMOUNT_BYN, 100000L)
+                .set(PURCHASES.BEPAID_CHECKOUT_TOKEN, token)
+                .returning(PURCHASES.ID)
+                .fetchOne(PURCHASES.ID);
+    }
+
 }

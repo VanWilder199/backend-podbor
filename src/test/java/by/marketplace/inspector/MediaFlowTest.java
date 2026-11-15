@@ -25,7 +25,6 @@ import java.util.UUID;
 
 import static by.marketplace.jooq.Tables.*;
 import static by.marketplace.jooq.Tables.REPORTS;
-import static org.assertj.core.api.Assertions.as;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 

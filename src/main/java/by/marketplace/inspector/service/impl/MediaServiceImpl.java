@@ -3,16 +3,13 @@ package by.marketplace.inspector.service.impl;
 import by.marketplace.config.S3Properties;
 import by.marketplace.inspector.dto.MediaKind;
 import by.marketplace.inspector.dto.PresignedUrlResponse;
+import by.marketplace.inspector.service.MediaPersistenceService;
 import by.marketplace.inspector.service.MediaService;
 import by.marketplace.shared.exception.AppException;
 import by.marketplace.shared.exception.ErrorCode;
+import by.marketplace.shared.s3.S3StorageService;
 import lombok.extern.slf4j.Slf4j;
-import org.jooq.DSLContext;
 import org.springframework.stereotype.Service;
-import software.amazon.awssdk.core.exception.SdkClientException;
-import software.amazon.awssdk.services.s3.S3Client;
-import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
-import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
@@ -20,8 +17,6 @@ import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignReques
 import java.time.Duration;
 import java.util.Set;
 import java.util.UUID;
-
-import static by.marketplace.jooq.Tables.REPORT_MEDIA;
 
 @Slf4j
 @Service
@@ -34,15 +29,20 @@ public class MediaServiceImpl  implements MediaService {
     );
 
     private final S3Presigner s3Presigner;
-    private final S3Client s3Client;
     private final S3Properties s3Properties;
-    private final DSLContext dslContext;
+    private final S3StorageService s3StorageService;
+    private final MediaPersistenceService mediaPersistenceService;
 
-    public MediaServiceImpl(S3Presigner s3Presigner, S3Client s3Client, S3Properties s3Properties, DSLContext dslContext) {
+    public MediaServiceImpl(
+            S3Presigner s3Presigner,
+            S3Properties s3Properties,
+            S3StorageService s3StorageService,
+            MediaPersistenceService mediaPersistenceService
+    ) {
         this.s3Presigner = s3Presigner;
-        this.s3Client = s3Client;
         this.s3Properties = s3Properties;
-        this.dslContext = dslContext;
+        this.s3StorageService = s3StorageService;
+        this.mediaPersistenceService = mediaPersistenceService;
     }
 
     @Override
@@ -77,46 +77,14 @@ public class MediaServiceImpl  implements MediaService {
 
     @Override
     public void confirmUpload(UUID reportId, UUID sectionId, String s3Key, MediaKind kind) {
+        s3StorageService.headObject(s3Key);
 
-        try {
-            HeadObjectRequest headObjectRequest = HeadObjectRequest.builder()
-                    .bucket(s3Properties.bucket())
-                    .key(s3Key)
-                    .build();
+        String status = kind == MediaKind.PHOTO ? "uploaded" : "pending";
 
-            long start = System.nanoTime();
-            s3Client.headObject(headObjectRequest);
-            log.debug("S3 headObject: s3Key={}, durationMs={}", s3Key, (System.nanoTime() - start) / 1_000_000);
+        mediaPersistenceService.saveConfirmedMedia(reportId, sectionId, s3Key, kind, status);
 
-            String status = kind == MediaKind.PHOTO ? "uploaded" : "pending";
-
-            dslContext.insertInto(REPORT_MEDIA)
-                    .set(REPORT_MEDIA.REPORT_ID, reportId)
-                    .set(REPORT_MEDIA.SECTION_ID,sectionId)
-                    .set(REPORT_MEDIA.S3_KEY, s3Key)
-                    .set(REPORT_MEDIA.KIND, kind.toString())
-                    .set(REPORT_MEDIA.STATUS, status)
-                    .execute();
-
-            log.info("Media confirmed: reportId={}, sectionId={}, kind={}, status={}, s3Key={}",
-                    reportId, sectionId, kind, status, s3Key);
-
-        } catch (S3Exception e) {
-            if (e.statusCode() == 404) {
-                log.warn("Media confirm for missing object: reportId={}, s3Key={}", reportId, s3Key);
-                throw new AppException(ErrorCode.MEDIA_NOT_FOUND);
-            }
-
-            log.error("Media confirm failed: reportId={}, s3Key={}, statusCode={}, awsErrorCode={}, awsRequestId={}",
-                    reportId, s3Key, e.statusCode(),
-                    e.awsErrorDetails() != null ? e.awsErrorDetails().errorCode() : null,
-                    e.requestId(), e);
-
-            throw new AppException(ErrorCode.UNEXPECTED_ERROR, "Media confirm failed", e);
-        } catch (SdkClientException e) {
-            log.error("Media confirm failed, S3 unavailable: reportId={}, s3Key={}", reportId, s3Key, e);
-            throw new AppException(ErrorCode.UNEXPECTED_ERROR, "Media confirm failed", e);
-        }
+        log.info("Media confirmed: reportId={}, sectionId={}, kind={}, status={}, s3Key={}",
+                reportId, sectionId, kind, status, s3Key);
     }
 
 
