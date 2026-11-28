@@ -6,6 +6,7 @@ import by.marketplace.admin.dto.AdminReportDetailDto;
 import by.marketplace.admin.dto.DeleteReportRequest;
 import by.marketplace.admin.dto.ModerationQueueItemDto;
 import by.marketplace.admin.dto.ReviseReportRequest;
+import by.marketplace.config.AppProperties;
 import by.marketplace.jooq.tables.records.ReportRequestsRecord;
 import by.marketplace.shared.exception.ErrorCode;
 import by.marketplace.auth.service.JwtService;
@@ -75,6 +76,7 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
     private final TestNotificationSender notificationSender;
+    private final AppProperties properties;
 
     @MockitoBean
     private AvByParser avByParser;
@@ -83,12 +85,13 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
     public ModerationFlowTest(TestRestTemplate restTemplate,
                               DSLContext dsl,
                               JwtService jwtService,
-                              PasswordEncoder passwordEncoder, TestNotificationSender notificationSender) {
+                              PasswordEncoder passwordEncoder, TestNotificationSender notificationSender,AppProperties properties) {
         this.restTemplate = restTemplate;
         this.dsl = dsl;
         this.jwtService = jwtService;
         this.passwordEncoder = passwordEncoder;
         this.notificationSender = notificationSender;
+        this.properties = properties;
     }
 
     @BeforeEach
@@ -524,9 +527,11 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
         assertThat(moderationLog.getAction()).isEqualTo("approve");
         assertThat(moderationLog.getReportId()).isEqualTo(reportId);
 
+        String carUrl = properties.frontendUrl() + "/cars/" + report.getCarId();
+
         assertThat(notificationSender.getMessages()).containsExactly(
-                "test@test.com: Ваш отчёт одобрен и опубликован",
-                "buyer@example.com: Ваш запрос на отчёт был одобрен"
+                "test@test.com: Ваш отчёт одобрен и опубликован: " + carUrl,
+                "buyer@example.com: Ваш запрос на отчёт был одобрен: " + carUrl
         );
     }
 
@@ -598,10 +603,12 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
         assertThat(moderationLog.getAction()).isEqualTo("approve");
         assertThat(moderationLog.getReportId()).isEqualTo(reportId);
 
+        String carUrl = properties.frontendUrl() + "/cars/" + report.getCarId();
+
         assertThat(notificationSender.getMessages()).containsExactlyInAnyOrder(
-                "test@test.com: Ваш отчёт одобрен и опубликован",
-                "buyer@example.com: Ваш запрос на отчёт был одобрен",
-                "buyer2@example.com: Ваш запрос на отчёт был одобрен"
+                "test@test.com: Ваш отчёт одобрен и опубликован: " + carUrl,
+                "buyer@example.com: Ваш запрос на отчёт был одобрен: " + carUrl,
+                "buyer2@example.com: Ваш запрос на отчёт был одобрен: " + carUrl
         );
 
         ResponseEntity<AdminReportDetailDto> response2 = restTemplate.exchange(
@@ -631,7 +638,7 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
 
         assertThat(secondApprove.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(notificationSender.getMessages()).containsExactly(
-                "test@test.com: Ваш отчёт одобрен и опубликован"
+                "test@test.com: Ваш отчёт одобрен и опубликован: " + carUrl
         );
     }
 

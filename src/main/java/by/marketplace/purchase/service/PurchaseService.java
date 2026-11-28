@@ -1,6 +1,7 @@
 package by.marketplace.purchase.service;
 
 import by.marketplace.jooq.tables.records.PurchasesRecord;
+import by.marketplace.purchase.PaymentSignal;
 import by.marketplace.purchase.dto.InitiatePurchaseResponse;
 import by.marketplace.purchase.dto.PurchaseDto;
 
@@ -14,5 +15,5 @@ public interface PurchaseService {
 
     // общая логика "применить успешный платёж" — вызывается и handleWebhook (пуш от bePaid),
     // и BePaidReconcileService (опрос статуса), чтобы не дублировать payout/access-token/уведомление
-    void applySuccessfulPayment(PurchasesRecord purchase);
+    void applySuccessfulPayment(PurchasesRecord purchase, PaymentSignal signal);
 }

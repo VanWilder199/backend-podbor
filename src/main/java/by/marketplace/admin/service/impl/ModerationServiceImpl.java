@@ -8,6 +8,7 @@ import by.marketplace.car.dto.ReportDto;
 import by.marketplace.car.enums.ReportStatus;
 import by.marketplace.car.mapper.CarMapper;
 import by.marketplace.car.service.ReportService;
+import by.marketplace.config.AppProperties;
 import by.marketplace.inspector.dto.InspectorCompanyDto;
 import by.marketplace.inspector.mapper.InspectorMapper;
 import by.marketplace.jooq.tables.ModerationLog;
@@ -41,6 +42,7 @@ public class ModerationServiceImpl implements ModerationService {
     private final NotificationSender notificationService;
     private final ReportViewMapper reportViewMapper;
     private final InspectorMapper inspectorMapper;
+    private final AppProperties properties;
 
     @Override
     public List<ModerationQueueItemDto> getQueue() {
@@ -75,6 +77,7 @@ public class ModerationServiceImpl implements ModerationService {
                 MODERATION_LOG.ID,
                 ADMINS.EMAIL,
                 MODERATION_LOG.ACTION,
+                MODERATION_LOG.ADMIN_ID,
                 MODERATION_LOG.REASON,
                 MODERATION_LOG.CREATED_AT
                         )
@@ -158,7 +161,7 @@ public class ModerationServiceImpl implements ModerationService {
                 reportId, adminId, report.getInspectorId(), report.getCarId(), report.getVersionNo());
 
         String inspectorEmail = getInspectorEmail(report);
-        notificationService.notify(Channel.EMAIL, inspectorEmail, "Ваш отчёт одобрен и опубликован");
+        notificationService.notify(Channel.EMAIL, inspectorEmail, "Ваш отчёт одобрен и опубликован: " + properties.frontendUrl() + "/cars/" + report.getCarId());
 
         var reportRequests = dslContext.selectFrom(REPORT_REQUESTS)
                 .where(REPORT_REQUESTS.CAR_ID.eq(report.getCarId()))
@@ -172,7 +175,7 @@ public class ModerationServiceImpl implements ModerationService {
                     .execute();
 
             notificationService.notify(Channel.EMAIL, request.getEmail(),
-                    "Ваш запрос на отчёт был одобрен");
+                    "Ваш запрос на отчёт был одобрен: " + properties.frontendUrl() + "/cars/" + request.getCarId() );
         });
         log.info("Report request notifications sent: reportId={}, carId={}, count={}",
                 reportId, report.getCarId(), reportRequests.size());

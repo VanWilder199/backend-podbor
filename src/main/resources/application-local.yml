@@ -6,9 +6,6 @@ spring:
 
 jwt:
   secret: "this-is-a-very-long-secret-key-for-testing-purposes-only-must-be-32-chars"
-  access-token-expiration: 15
-  refresh-token-expiration: 43200
-  admin-access-token-expiration: 1440
 
 logging:
   level:
@@ -19,16 +16,12 @@ logging:
 
 telegram:
   bot-token: "1234567890:AAFgH8K9L0mNpQrStUvWxYz"
-  max-age: 24h
 
 s3:
   endpoint: http://localhost:9000
   bucket: test-bucket
   access-key: test
   secret-key: test
-  region: us-east-1
-  presigned-url-ttl-minutes: 60
-
 
 bepaid:
   shop-id: "test"
@@ -37,4 +30,5 @@ bepaid:
   test-mode: true
 
 app:
-  base-url: http://localhost:8080
+  frontend-url: http://localhost:5173
+  api-public-url: http://localhost:8080

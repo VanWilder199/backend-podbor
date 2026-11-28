@@ -3,6 +3,7 @@ package by.marketplace.purchase;
 import by.marketplace.jooq.tables.records.PurchasesRecord;
 import by.marketplace.purchase.bepaid.BePaidCheckoutStatusResponse;
 import by.marketplace.purchase.bepaid.BePaidClient;
+import by.marketplace.purchase.enums.DiscrepancySource;
 import by.marketplace.purchase.enums.PurchaseStatus;
 import by.marketplace.purchase.service.PurchaseService;
 import by.marketplace.shared.logging.RequestLoggingFilter;
@@ -68,10 +69,12 @@ public class BePaidReconcileService {
 
                     String status = response.checkout().gatewayResponse().payment().status();
                     String uid = response.checkout().gatewayResponse().payment().uid();
+                    long amount = response.checkout().gatewayResponse().payment().amount();
+                    String currency = response.checkout().gatewayResponse().payment().currency();
 
                     if (status.equals("successful")) {
                         if (idempotencyService.claim(uid)) {
-                            purchaseService.applySuccessfulPayment(purchase);
+                            purchaseService.applySuccessfulPayment(purchase, new PaymentSignal(uid,amount,currency, DiscrepancySource.RECONCILE));
                             log.info("Reconcile applied payment: purchaseId={}, bepaidUid={}",
                                     purchase.getId(), uid);
                             paid++;

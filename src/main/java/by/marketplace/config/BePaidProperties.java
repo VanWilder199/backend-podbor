@@ -8,6 +8,7 @@ public record BePaidProperties(
         String shopId,
         String secretKey,
         String webhookSecret,
-        @DefaultValue("true") boolean testMode
+        boolean testMode
 ) {
+
 }

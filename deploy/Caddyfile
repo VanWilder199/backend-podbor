@@ -1,0 +1,101 @@
+# Три vhost'а на один бэкенд (DEPLOYMENT.md, «Обязательно для прода»). TLS Caddy выпускает и продлевает сам (Let's Encrypt),
+# для этого хосты должны указывать на IP VPS, а порты 80/443 быть открыты.
+# Хосты и S3 задаются переменными окружения контейнера (prod.env): домена может не быть — подойдёт sslip.io.
+
+# Общие заголовки. Аргумент 0 — CSP конкретного vhost.
+(secure) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		# токен отчёта идёт в query (`/reports/view?token=`), наружу через Referer он уходить не должен
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy {args[0]}
+		-Server
+	}
+}
+
+# Access-лог без секретов: токен отчёта из query, JWT и initData Telegram из заголовков.
+(accesslog) {
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					delete token
+				}
+				request>headers>Authorization delete
+				request>headers>X-Telegram-Data delete
+				request>headers>Cookie delete
+			}
+		}
+	}
+}
+
+# Раздача SPA: хэшированные файлы кешируем навсегда, index.html — никогда, неизвестные пути отдают index.html.
+(spa) {
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+	@html not path /assets/*
+	header @html Cache-Control "no-cache"
+	try_files {path} /index.html
+	file_server
+}
+
+# --- Покупатель ---
+{$SITE_HOST} {
+	import accesslog
+	import secure "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {$S3_ORIGIN}; media-src 'self' blob: {$S3_ORIGIN}; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+	handle_path /api/* {
+		reverse_proxy backend:8080
+	}
+	handle {
+		root * /srv/www/web
+		import spa
+	}
+}
+
+# --- Админка ---
+# B-06 (rate limit на /admin/auth/*) на бэке ещё нет. Пока его нет, на тесте закройте хост по IP:
+#   @blocked not remote_ip 203.0.113.10
+#   respond @blocked 403
+{$ADMIN_HOST} {
+	import accesslog
+	import secure "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {$S3_ORIGIN}; media-src 'self' blob: {$S3_ORIGIN}; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+	handle_path /api/* {
+		reverse_proxy backend:8080
+	}
+	handle {
+		root * /srv/www/admin
+		import spa
+	}
+}
+
+# --- Mini App подборщика ---
+# Встраивается в Telegram: frame-ancestors разрешает веб-клиенты Telegram, загрузка файлов идёт на S3 напрямую (connect-src).
+{$APP_HOST} {
+	import accesslog
+	import secure "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {$S3_ORIGIN}; media-src 'self' blob: {$S3_ORIGIN}; font-src 'self'; connect-src 'self' {$S3_ORIGIN}; frame-ancestors https://web.telegram.org https://webk.telegram.org https://webz.telegram.org; base-uri 'self'"
+	handle_path /api/* {
+		reverse_proxy backend:8080
+	}
+	handle {
+		root * /srv/www/app
+		import spa
+	}
+}
+
+# --- Публичный API (только вебхуки bePaid) ---
+# Отдельный хост из APP_API_PUBLIC_URL: снаружи открыт исключительно /webhooks/*, куда bePaid
+# присылает уведомления об оплате. Всё остальное — 404: API для фронтов живёт на их же хостах под /api/*.
+{$API_HOST} {
+	import accesslog
+	import secure "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+	handle /webhooks/* {
+		reverse_proxy backend:8080
+	}
+	handle {
+		respond 404
+	}
+}

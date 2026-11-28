@@ -32,3 +32,7 @@ Thumbs.db
 
 # Frontend — отдельный репозиторий, не трогаем из бэкенда
 frontend/
+
+# Деплой: секреты стенда
+deploy/prod.env
+deploy/.stage/

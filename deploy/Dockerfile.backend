@@ -1,0 +1,8 @@
+# Контекст сборки — deploy/.stage (туда deploy.sh кладёт app.jar). Сам jar собирается Gradle на машине разработчика.
+FROM eclipse-temurin:21-jre
+RUN useradd --system --no-create-home app
+WORKDIR /app
+COPY app.jar app.jar
+USER app
+EXPOSE 8080
+ENTRYPOINT ["java", "-jar", "app.jar"]

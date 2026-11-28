@@ -1,21 +1,25 @@
-# Тестовый профиль для @WebMvcTest — без БД
-spring:
-  flyway:
-    enabled: false
-  jooq:
-    enabled: false
+# Профиль тестов: активен у @WebMvcTest и у интеграционных тестов (AbstractIntegrationTest).
+# В интеграционных тестах БД и S3 подменяются Testcontainers (@ServiceConnection / @DynamicPropertySource).
+jwt:
+  secret: "this-is-a-very-long-secret-key-for-testing-purposes-only-must-be-32-chars"
 
 telegram:
   bot-token: test-token
 
-jwt:
-  admin-access-token-expiration: 1440
-
+bepaid:
+  shop-id: "test"
+  secret-key: "test"
+  webhook-secret: "test"
+  test-mode: true
 
 s3:
-  endpoint:  http://localhost:9000
+  endpoint: http://localhost:9000
   bucket: test-bucket
   access-key: testtest
   secret-key: testtest
   region: us-east-1
   presigned-url-ttl-minutes: 60
+
+app:
+  frontend-url: http://localhost:5173
+  api-public-url: http://localhost:8080

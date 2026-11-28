@@ -1,5 +1,7 @@
 package by.marketplace.purchase.bepaid;
 
+import by.marketplace.config.AppProperties;
+import by.marketplace.config.BePaidProperties;
 import by.marketplace.shared.exception.AppException;
 import by.marketplace.shared.exception.ErrorCode;
 import lombok.extern.slf4j.Slf4j;
@@ -14,24 +16,32 @@ import java.util.UUID;
 @Component
 public class BePaidClient {
     private final RestClient restClient;
+    private final AppProperties properties;
+    private final BePaidProperties bePaidProperties;
 
-    public BePaidClient(RestClient bePaidRestClient) {
+    public BePaidClient(RestClient bePaidRestClient, AppProperties properties, BePaidProperties bePaidProperties) {
         this.restClient = bePaidRestClient;
+        this.properties = properties;
+        this.bePaidProperties = bePaidProperties;
     }
 
     public BePaidCheckoutResponse createCheckout(UUID purchaseId, long amountByn, String description) {
 
+        String apiPublicUrl = properties.apiPublicUrl();
+        String frontendUrl = properties.frontendUrl();
+
+        String returnUrl = frontendUrl + "/purchase/" + purchaseId + "/";
 
         BePaidCheckoutRequest request = new BePaidCheckoutRequest(
                 new BePaidCheckoutRequest.Checkout(
                         "payment",
-                        true,
+                        bePaidProperties.testMode(),
                         new BePaidCheckoutRequest.Settings(
-                                "http://localhost:8080/webhooks/bepaid",
-                                "http://localhost:8080/purchase/success",
-                                "http://localhost:8080/purchase/fail",
-                                "http://localhost:8080/purchase/fail",
-                                "http://localhost:8080/purchase/cancel"
+                                apiPublicUrl + "/webhooks/bepaid",
+                                returnUrl +  "success",
+                                returnUrl +  "decline",
+                                returnUrl +  "fail",
+                                returnUrl +  "cancel"
                         ),
                         new BePaidCheckoutRequest.Order(
                                 "BYN",
