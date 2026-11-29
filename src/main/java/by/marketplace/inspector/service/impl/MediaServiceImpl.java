@@ -1,5 +1,6 @@
 package by.marketplace.inspector.service.impl;
 
+import by.marketplace.car.service.ReportGuard;
 import by.marketplace.config.S3Properties;
 import by.marketplace.inspector.dto.MediaKind;
 import by.marketplace.inspector.dto.PresignedUrlResponse;
@@ -20,7 +21,7 @@ import java.util.UUID;
 
 @Slf4j
 @Service
-public class MediaServiceImpl  implements MediaService {
+public class MediaServiceImpl implements MediaService {
 
     public static final Set<String> ALLOWED_CONTENT_TYPES = Set.of(
             "image/png",
@@ -32,28 +33,42 @@ public class MediaServiceImpl  implements MediaService {
     private final S3Properties s3Properties;
     private final S3StorageService s3StorageService;
     private final MediaPersistenceService mediaPersistenceService;
+    private final ReportGuard reportGuard;
 
     public MediaServiceImpl(
             S3Presigner s3Presigner,
             S3Properties s3Properties,
             S3StorageService s3StorageService,
-            MediaPersistenceService mediaPersistenceService
+            MediaPersistenceService mediaPersistenceService,
+            ReportGuard reportGuard
     ) {
         this.s3Presigner = s3Presigner;
         this.s3Properties = s3Properties;
         this.s3StorageService = s3StorageService;
         this.mediaPersistenceService = mediaPersistenceService;
+        this.reportGuard = reportGuard;
     }
 
     @Override
     public PresignedUrlResponse generatePresignateUrl(
+            UUID inspectorId,
             UUID reportId,
             UUID sectionId,
             String fileName,
             String contentType
     ) {
+        reportGuard.requireEditable(reportId, inspectorId);
+
+        if (sectionId != null) {
+            reportGuard.requireSection(reportId, sectionId);
+        }
+
         if (!ALLOWED_CONTENT_TYPES.contains(contentType)) {
-             throw new AppException(ErrorCode.NOT_ALLOWDED_MEDIA_TYPE);
+            throw new AppException(ErrorCode.NOT_ALLOWDED_MEDIA_TYPE);
+        }
+
+        if (fileName.contains("/") || fileName.contains("\\") || fileName.contains("..")) {
+            throw new AppException(ErrorCode.BAD_REQUEST);
         }
 
         String s3Key = buildS3key(reportId, sectionId, fileName);
@@ -76,7 +91,15 @@ public class MediaServiceImpl  implements MediaService {
     }
 
     @Override
-    public void confirmUpload(UUID reportId, UUID sectionId, String s3Key, MediaKind kind) {
+    public void confirmUpload(UUID inspectorId, UUID reportId, UUID sectionId, String s3Key, MediaKind kind) {
+        reportGuard.requireEditable(reportId, inspectorId);
+
+        if (sectionId != null) {
+            reportGuard.requireSection(reportId, sectionId);
+        }
+
+        requireKeyInPlace(reportId, sectionId, s3Key);
+
         s3StorageService.headObject(s3Key);
 
         String status = kind == MediaKind.PHOTO ? "uploaded" : "pending";
@@ -87,18 +110,27 @@ public class MediaServiceImpl  implements MediaService {
                 reportId, sectionId, kind, status, s3Key);
     }
 
+    private void requireKeyInPlace(UUID reportId, UUID sectionId, String s3Key) {
+        String prefix = keyPrefix(reportId, sectionId);
+
+        if (!s3Key.startsWith(prefix)) {
+            throw new AppException(ErrorCode.MEDIA_NOT_FOUND);
+        }
+
+        String rest = s3Key.substring(prefix.length());
+
+        if (rest.isEmpty() || rest.contains("/")) {
+            throw new AppException(ErrorCode.MEDIA_NOT_FOUND);
+        }
+    }
+
+    private String keyPrefix(UUID reportId, UUID sectionId) {
+        return sectionId == null
+                ? "reports/" + reportId + "/"
+                : "reports/" + reportId + "/sections/" + sectionId + "/";
+    }
 
     private String buildS3key(UUID reportId, UUID sectionId, String fileName) {
-        if (sectionId != null) {
-            return  String.format(
-                    "reports/%s/sections/%s/%s",
-                    reportId, sectionId, fileName
-            );
-        } else  {
-            return String.format(
-                    "reports/%s/%s",
-                    reportId, fileName
-            );
-        }
+        return keyPrefix(reportId, sectionId) + fileName;
     }
 }

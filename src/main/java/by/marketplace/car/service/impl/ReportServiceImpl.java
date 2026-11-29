@@ -3,6 +3,7 @@ package by.marketplace.car.service.impl;
 import by.marketplace.car.dto.*;
 import by.marketplace.car.enums.ItemStatus;
 import by.marketplace.car.enums.SectionKey;
+import by.marketplace.car.service.ReportGuard;
 import by.marketplace.car.service.ReportService;
 import by.marketplace.jooq.tables.records.*;
 import by.marketplace.shared.exception.AppException;
@@ -24,9 +25,11 @@ import static by.marketplace.jooq.Tables.*;
 @Service
 public class ReportServiceImpl implements ReportService {
     private final DSLContext dslContext;
+    private final ReportGuard reportGuard;
 
-    public ReportServiceImpl(DSLContext dslContext) {
+    public ReportServiceImpl(DSLContext dslContext, ReportGuard reportGuard) {
         this.dslContext = dslContext;
+        this.reportGuard = reportGuard;
     }
 
     @Transactional
@@ -59,17 +62,9 @@ public class ReportServiceImpl implements ReportService {
     @Transactional
     @Override
     public void updateSection(UUID reportId, UUID sectionId, UUID inspectorId, UpdateSectionRequest request) {
-        requireEditableReport(reportId, inspectorId);
+        reportGuard.requireEditable(reportId, inspectorId);
 
-         Optional<UUID> foundSectionId = dslContext.select(REPORT_SECTION.ID)
-                 .from(REPORT_SECTION)
-                .where(REPORT_SECTION.ID.eq(sectionId))
-                .and(REPORT_SECTION.REPORT_ID.eq(reportId))
-                 .fetchOptional(REPORT_SECTION.ID);
-
-         if(foundSectionId.isEmpty()) {
-             throw new AppException(ErrorCode.SECTION_NOT_FOUND);
-         }
+        reportGuard.requireSection(reportId, sectionId);
 
 
         dslContext.update(REPORT_SECTION)
@@ -116,7 +111,7 @@ public class ReportServiceImpl implements ReportService {
     @Transactional
     @Override
     public void updatePaintMeasurements(UUID reportid, UUID inspectorId, UpdatePaintMeasurementsRequest request) {
-        requireEditableReport(reportid, inspectorId);
+        reportGuard.requireEditable(reportid, inspectorId);
 
         Set<UUID> requestPanelIds = request.measurements().stream().map(PaintMeasurementInput::panelId).collect(Collectors.toSet());
 
@@ -163,7 +158,7 @@ public class ReportServiceImpl implements ReportService {
 
     @Override
     public void updateConclusion(UUID reportid, UUID inspectorId, UpdateConclusionRequest request) {
-        requireEditableReport(reportid, inspectorId);
+        reportGuard.requireEditable(reportid, inspectorId);
 
         dslContext.update(REPORTS)
                 .set(REPORTS.CONCLUSION_TEXT, request.conclusionText())
@@ -179,7 +174,7 @@ public class ReportServiceImpl implements ReportService {
 
     @Override
     public void submitForModeration(UUID reportid, UUID inspectorId) {
-        ReportsRecord report = requireEditableReport(reportid, inspectorId);
+        ReportsRecord report = reportGuard.requireEditable(reportid, inspectorId);
 
         var incomplete = dslContext
                 .select(REPORT_SECTION.ID, DSL.count(REPORT_SECTION_ITEM.ID))
@@ -227,7 +222,7 @@ public class ReportServiceImpl implements ReportService {
 
     @Override
     public ReportDto getReport(UUID reportId, UUID inspectorId) {
-        ReportsRecord report = requireOwnedReport(reportId, inspectorId);
+        ReportsRecord report = reportGuard.requireOwned(reportId, inspectorId);
 
         return  buildReportDto(report);
     }
@@ -331,36 +326,6 @@ public class ReportServiceImpl implements ReportService {
                 measurementDtos,
                 globalMediaDtos
         );
-    }
-
-
-    private ReportsRecord requireOwnedReport(UUID reportId, UUID inspectorId) {
-        ReportsRecord report = dslContext.selectFrom(REPORTS)
-                .where(REPORTS.ID.eq(reportId))
-                .and(REPORTS.DELETED_AT.isNull())
-                .fetchOne();
-
-        if (report == null) {
-            throw new AppException(ErrorCode.REPORT_NOT_FOUND);
-        }
-
-        if (!report.getInspectorId().equals(inspectorId)) {
-            log.warn("Report access denied: reportId={}, inspectorId={}, ownerId={}",
-                    reportId, inspectorId, report.getInspectorId());
-            throw new AppException(ErrorCode.REPORT_ACCESS_DENIED);
-        }
-
-        return report;
-    };
-
-    private ReportsRecord requireEditableReport(UUID reportId, UUID inspectorId) {
-        ReportsRecord report = requireOwnedReport(reportId, inspectorId);
-
-        if (!Set.of("draft", "revision_required").contains(report.getStatus())) {
-            throw new AppException(ErrorCode.REPORT_NOT_EDITABLE);
-        }
-
-        return report;
     }
 
     private ReportSectionDto toSectionDto(

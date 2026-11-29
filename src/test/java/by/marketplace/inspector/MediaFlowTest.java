@@ -165,7 +165,7 @@ public class MediaFlowTest  extends AbstractIntegrationTest {
     void confirmUpload_notFound_whenFileNeverUploaded() throws Exception {
         var request = new ConfirmUploadRequest(
                 sectionId.getId(),
-                "reports/nonexistent-key.jpg",
+                "reports/" + reportId + "/sections/" + sectionId.getId() + "/nonexistent-key.jpg",
                 MediaKind.PHOTO
         );
 
