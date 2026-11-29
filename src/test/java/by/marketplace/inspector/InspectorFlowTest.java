@@ -58,7 +58,7 @@ public class InspectorFlowTest extends AbstractIntegrationTest {
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-Telegram-Data", data);
 
-        var request = new RegisterInspectorRequest(InspectorUtils.FIRST_NAME,"375291234567", "test@test.com");
+        var request = new RegisterInspectorRequest(InspectorUtils.FIRST_NAME, "+375291234567", "test@test.com");
 
         HttpEntity<RegisterInspectorRequest> requestHttpEntity = new HttpEntity<>(request,headers);
 
@@ -80,7 +80,7 @@ public class InspectorFlowTest extends AbstractIntegrationTest {
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-Telegram-Data", data);
 
-        var request = new RegisterInspectorRequest(InspectorUtils.FIRST_NAME,"375291234567", "test@test.com");
+        var request = new RegisterInspectorRequest(InspectorUtils.FIRST_NAME, "+375291234567", "test@test.com");
 
         HttpEntity<RegisterInspectorRequest> requestHttpEntity = new HttpEntity<>(request,headers);
 
@@ -106,6 +106,46 @@ public class InspectorFlowTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void register_withoutEmail_shouldReturnBadRequest() throws Exception {
+        String data = InspectorUtils.buildValidInitData(System.currentTimeMillis() / 1000);
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Telegram-Data", data);
+
+        var request = new RegisterInspectorRequest(InspectorUtils.FIRST_NAME, "+375291234567", null);
+
+        ResponseEntity<String> response = restTemplate.exchange(
+                "/inspector/register",
+                HttpMethod.POST,
+                new HttpEntity<>(request, headers),
+                String.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(dsl.fetchCount(INSPECTORS)).isZero();
+    }
+
+    @Test
+    void register_invalidPhone_shouldReturnBadRequest() throws Exception {
+        String data = InspectorUtils.buildValidInitData(System.currentTimeMillis() / 1000);
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Telegram-Data", data);
+
+        var request = new RegisterInspectorRequest(InspectorUtils.FIRST_NAME, "12345", "test@test.com");
+
+        ResponseEntity<String> response = restTemplate.exchange(
+                "/inspector/register",
+                HttpMethod.POST,
+                new HttpEntity<>(request, headers),
+                String.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(dsl.fetchCount(INSPECTORS)).isZero();
+    }
+
+    @Test
     void getInspectorAuthFlowTestSuccess() throws Exception {
 
         String data = InspectorUtils.buildValidInitData(System.currentTimeMillis() / 1000);
@@ -113,7 +153,7 @@ public class InspectorFlowTest extends AbstractIntegrationTest {
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-Telegram-Data", data);
 
-        var request = new RegisterInspectorRequest(InspectorUtils.FIRST_NAME,"375291234567", "test@test.com");
+        var request = new RegisterInspectorRequest(InspectorUtils.FIRST_NAME, "+375291234567", "test@test.com");
 
         dsl.insertInto(INSPECTORS)
                 .set(INSPECTORS.TELEGRAM_USER_ID, InspectorUtils.USER_ID)
@@ -134,7 +174,7 @@ public class InspectorFlowTest extends AbstractIntegrationTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody().fullName()).isEqualTo(InspectorUtils.FIRST_NAME);
-        assertThat(response.getBody().phone()).isEqualTo("375291234567");
+        assertThat(response.getBody().phone()).isEqualTo("+375291234567");
         assertThat(response.getBody().email()).isEqualTo("test@test.com");
     }
 
