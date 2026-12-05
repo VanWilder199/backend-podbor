@@ -7,6 +7,7 @@ import by.marketplace.car.enums.SectionKey;
 import by.marketplace.inspector.dto.CreateReportResponse;
 import by.marketplace.inspector.dto.RegisterCarReportRequest;
 import by.marketplace.inspector.dto.RegisterInspectorRequest;
+import by.marketplace.inspector.enums.InspectorStatus;
 import by.marketplace.jooq.tables.records.CarsRecord;
 import by.marketplace.jooq.tables.records.ReportSectionRecord;
 import by.marketplace.jooq.tables.records.ReportsRecord;
@@ -89,6 +90,7 @@ public class InspectorReportFlowTest  extends AbstractIntegrationTest {
                 .set(INSPECTORS.FULL_NAME, dataFillTable.fullName())
                 .set(INSPECTORS.PHONE, dataFillTable.phone())
                 .set(INSPECTORS.EMAIL, dataFillTable.email())
+                .set(INSPECTORS.STATUS, InspectorStatus.VERIFIED.getCode())
                 .returning()
                 .fetchOptional();
 

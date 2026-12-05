@@ -3,9 +3,7 @@ package by.marketplace.admin;
 import by.marketplace.AbstractIntegrationTest;
 import by.marketplace.TestNotificationSender;
 import by.marketplace.auth.service.JwtService;
-import by.marketplace.inspector.dto.BanInspectorRequest;
-import by.marketplace.inspector.dto.InspectorDto;
-import by.marketplace.inspector.dto.RegisterCarReportRequest;
+import by.marketplace.inspector.dto.*;
 import by.marketplace.shared.exception.ErrorCode;
 import by.marketplace.utils.AdminTestUtils;
 import by.marketplace.utils.InspectorUtils;
@@ -233,6 +231,26 @@ public class AdminInspectorFlowTest extends AbstractIntegrationTest {
         assertThat(profile.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(profile.getBody()).isNotNull();
         assertThat(profile.getBody().status()).isEqualTo("banned");
+    }
+
+    @Test
+    void pendingInspector_cannotCreateReport() throws Exception {
+        UUID inspectorId = pendingInspectorId();
+
+        ResponseEntity<ProblemDetail> report = restTemplate.exchange(
+                "/inspector/reports",
+                HttpMethod.POST,
+                new HttpEntity<>(
+                        new RegisterCarReportRequest("https://www.av.by/auto/toyota/camry/12345678901234567"),
+                        inspectorHeaders()),
+                ProblemDetail.class);
+
+
+        assertErrorCode(report, HttpStatus.FORBIDDEN, ErrorCode.INSPECTOR_NOT_VERIFIED);
+
+        int count = dsl.fetchCount(REPORTS, REPORTS.INSPECTOR_ID.eq(inspectorId));
+
+        assertThat(count).isEqualTo(0);
     }
 
     private HttpHeaders adminHeaders() throws CodeGenerationException {

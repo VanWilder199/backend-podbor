@@ -5,6 +5,7 @@ import by.marketplace.car.AvByParser;
 import by.marketplace.car.dto.*;
 import by.marketplace.car.enums.ItemStatus;
 import by.marketplace.inspector.dto.*;
+import by.marketplace.inspector.enums.InspectorStatus;
 import by.marketplace.jooq.tables.records.ReportMediaRecord;
 import by.marketplace.shared.exception.ErrorCode;
 import by.marketplace.utils.InspectorUtils;
@@ -63,6 +64,7 @@ public class ReportContentFlowTest  extends AbstractIntegrationTest {
                 .set(INSPECTORS.FULL_NAME, dataFillTable.fullName())
                 .set(INSPECTORS.PHONE, dataFillTable.phone())
                 .set(INSPECTORS.EMAIL, dataFillTable.email())
+                .set(INSPECTORS.STATUS, InspectorStatus.VERIFIED.getCode())
                 .returning()
                 .fetchOptional();
 
@@ -245,6 +247,7 @@ public class ReportContentFlowTest  extends AbstractIntegrationTest {
                 .set(INSPECTORS.FULL_NAME, "Other Inspector")
                 .set(INSPECTORS.PHONE, "375291111111")
                 .set(INSPECTORS.EMAIL, "other@test.com")
+                .set(INSPECTORS.STATUS, InspectorStatus.VERIFIED.getCode())
                 .execute();
 
         HttpHeaders otherHeaders = new HttpHeaders();

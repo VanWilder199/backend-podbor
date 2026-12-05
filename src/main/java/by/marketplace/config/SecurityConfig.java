@@ -3,8 +3,10 @@ package by.marketplace.config;
 
 import by.marketplace.auth.JwtAuthFilter;
 import by.marketplace.auth.service.JwtService;
+import by.marketplace.inspector.InspectorStatusFilter;
 import by.marketplace.inspector.TelegramAuthFilter;
 import by.marketplace.inspector.TelegramInitDataValidator;
+import by.marketplace.inspector.service.InspectorService;
 import by.marketplace.shared.exception.AppException;
 import by.marketplace.shared.exception.ErrorCode;
 import jakarta.servlet.http.HttpServletResponse;
@@ -34,7 +36,9 @@ public class SecurityConfig {
     public SecurityFilterChain filterChain(
             HttpSecurity http,
             TelegramInitDataValidator validator,
-            AuthenticationEntryPoint authenticationEntryPoint
+            AuthenticationEntryPoint authenticationEntryPoint,
+            InspectorService inspectorService,
+            HandlerExceptionResolver handlerExceptionResolver
     ) throws Exception {
         http.securityMatcher("/inspector/**")
                 .csrf(AbstractHttpConfigurer::disable)
@@ -42,7 +46,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(authenticationEntryPoint))
-                .addFilterBefore(new TelegramAuthFilter(validator), UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(new TelegramAuthFilter(validator), UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(new InspectorStatusFilter(inspectorService, handlerExceptionResolver),TelegramAuthFilter.class);
         return http.build();
     }
 

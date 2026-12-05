@@ -229,6 +229,11 @@ public enum ErrorCode {
             "Inspector is banned",
             HttpStatus.FORBIDDEN
     ),
+    INSPECTOR_NOT_VERIFIED(
+            "INSPECTOR_NOT_VERIFIED",
+            "Inspector account is not verified",
+            HttpStatus.FORBIDDEN
+    ),
     ACCESS_TOKEN_INVALID(
             "ACCESS_TOKEN_INVALID",
             "Invalid access token",
