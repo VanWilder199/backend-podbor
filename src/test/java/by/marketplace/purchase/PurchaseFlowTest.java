@@ -76,6 +76,7 @@ public class PurchaseFlowTest  extends AbstractIntegrationTest {
         Mockito.when(bePaidClient.createCheckout(Mockito.any(), Mockito.anyLong(), Mockito.any()))
                         .thenReturn(new BePaidCheckoutResponse(new BePaidCheckoutResponse.Checkout("fake-token")));
 
+        testNotificationSender.clearMessages();
         dsl.truncate(PAYMENT_DISCREPANCIES).cascade().execute();
         dsl.truncate(PURCHASES).cascade().execute();
         dsl.truncate(IDEMPOTENCY_KEYS).cascade().execute();
