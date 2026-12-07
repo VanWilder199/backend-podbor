@@ -307,8 +307,6 @@ public class PurchaseServiceImpl implements PurchaseService {
 
         if (signal.amount() != purchase.getAmountByn() || !"BYN".equals(signal.currency())) {
 
-
-
             int result = dslContext.update(PURCHASES)
                     .set(PURCHASES.STATUS, PurchaseStatus.REQUIRES_REVIEW.getCode())
                     .where(PURCHASES.ID.eq(purchase.getId()))
