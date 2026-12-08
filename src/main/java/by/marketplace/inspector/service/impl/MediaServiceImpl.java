@@ -16,6 +16,7 @@ import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequ
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -27,6 +28,12 @@ public class MediaServiceImpl implements MediaService {
             "image/png",
             "image/jpeg",
             "video/mp4"
+    );
+
+    public static final Map<String, Set<String>> CONTENT_TYPE_EXTENSIONS = Map.of(
+            "image/png", Set.of("png"),
+            "image/jpeg", Set.of("jpg", "jpeg"),
+            "video/mp4", Set.of("mp4")
     );
 
     private final S3Presigner s3Presigner;
@@ -68,6 +75,12 @@ public class MediaServiceImpl implements MediaService {
         }
 
         if (fileName.contains("/") || fileName.contains("\\") || fileName.contains("..")) {
+            throw new AppException(ErrorCode.BAD_REQUEST);
+        }
+
+        String ext = fileName.substring(fileName.lastIndexOf('.') + 1).toLowerCase();
+
+        if (!CONTENT_TYPE_EXTENSIONS.get(contentType).contains(ext)) {
             throw new AppException(ErrorCode.BAD_REQUEST);
         }
 

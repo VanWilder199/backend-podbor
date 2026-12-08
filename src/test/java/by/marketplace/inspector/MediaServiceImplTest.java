@@ -122,4 +122,14 @@ public class MediaServiceImplTest {
 
         Mockito.verifyNoInteractions(s3Presigner);
     }
+
+    @Test
+    void generatePresignedUrl_extensionMismatch_throws() {
+        // имя файла (.mp4) не соответствует content-type (image/jpeg)
+        assertThatThrownBy(() -> mediaService.generatePresignateUrl(
+                inspectorId, reportId, sectionId, "clip.mp4", "image/jpeg"))
+                .isInstanceOf(AppException.class);
+
+        Mockito.verifyNoInteractions(s3Presigner);
+    }
 }
