@@ -1,0 +1,1 @@
+ALTER TABLE report_media ADD CONSTRAINT report_media_report_s3key_uq UNIQUE (report_id, s3_key);

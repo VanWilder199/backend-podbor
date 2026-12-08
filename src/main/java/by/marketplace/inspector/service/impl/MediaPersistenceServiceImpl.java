@@ -52,6 +52,8 @@ public class MediaPersistenceServiceImpl implements MediaPersistenceService {
                 .set(REPORT_MEDIA.KIND, kind.toString())
                 .set(REPORT_MEDIA.STATUS, status)
                 .set(REPORT_MEDIA.ORDER_NO, nextOrdernNo)
+                .onConflict(REPORT_MEDIA.REPORT_ID, REPORT_MEDIA.S3_KEY)
+                .doNothing()
                 .execute();
 
         log.debug("Confirmed media persisted: reportId={}, sectionId={}, kind={}, status={}, s3Key={}",

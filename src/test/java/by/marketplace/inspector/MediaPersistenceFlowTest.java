@@ -127,6 +127,21 @@ public class MediaPersistenceFlowTest extends AbstractIntegrationTest {
         assertThat(globalOrderNos).containsExactly(0, 1);
     }
 
+    @Test
+    void saveConfirmedMedia_duplicateS3Key_isIdempotent() {
+        UUID reportId = insertReport();
+        String s3Key = "reports/" + reportId + "/photo.jpg";
+
+        mediaPersistenceService.saveConfirmedMedia(reportId, null, s3Key, MediaKind.PHOTO, "uploaded");
+        // повторный confirm с тем же s3Key (ретрай клиента) не должен бросить исключение
+        mediaPersistenceService.saveConfirmedMedia(reportId, null, s3Key, MediaKind.PHOTO, "uploaded");
+
+        int count = dsl.fetchCount(REPORT_MEDIA,
+                REPORT_MEDIA.REPORT_ID.eq(reportId).and(REPORT_MEDIA.S3_KEY.eq(s3Key)));
+
+        assertThat(count).isEqualTo(1);
+    }
+
     private UUID insertReport() {
         return dsl.insertInto(REPORTS)
                 .set(REPORTS.STATUS, "draft")
