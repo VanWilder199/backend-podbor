@@ -23,6 +23,7 @@ import by.marketplace.inspector.dto.MediaKind;
 import by.marketplace.inspector.dto.PresignedUrlRequest;
 import by.marketplace.inspector.dto.PresignedUrlResponse;
 import by.marketplace.inspector.dto.RegisterCarReportRequest;
+import by.marketplace.inspector.enums.InspectorStatus;
 import by.marketplace.jooq.tables.records.ModerationLogRecord;
 import by.marketplace.jooq.tables.records.ReportsRecord;
 import by.marketplace.utils.AdminTestUtils;
@@ -111,6 +112,7 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
                 .set(INSPECTORS.FULL_NAME, InspectorUtils.FIRST_NAME)
                 .set(INSPECTORS.PHONE, "375291234567")
                 .set(INSPECTORS.EMAIL, "test@test.com")
+                .set(INSPECTORS.STATUS, InspectorStatus.VERIFIED.getCode())
                 .execute();
 
         dsl.insertInto(ADMINS)
