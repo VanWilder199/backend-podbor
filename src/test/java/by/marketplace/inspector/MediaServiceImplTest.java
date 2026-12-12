@@ -66,6 +66,39 @@ public class MediaServiceImplTest {
     }
 
     @Test
+    void confirmUpload_photoOverLimit_throws() {
+        Mockito.when(s3StorageService.headObject(anyString()))
+                .thenReturn(MediaServiceImpl.MAX_PHOTO_SIZE_BYTES + 1);
+
+        assertThatThrownBy(() -> mediaService.confirmUpload(inspectorId, reportId, sectionId, sectionKey, MediaKind.PHOTO))
+                .isInstanceOf(AppException.class);
+
+        Mockito.verifyNoInteractions(mediaPersistenceService);
+    }
+
+    @Test
+    void confirmUpload_videoOverLimit_throws() {
+        Mockito.when(s3StorageService.headObject(anyString()))
+                .thenReturn(MediaServiceImpl.MAX_VIDEO_SIZE_BYTES + 1);
+
+        assertThatThrownBy(() -> mediaService.confirmUpload(inspectorId, reportId, null, s3Key, MediaKind.VIDEO))
+                .isInstanceOf(AppException.class);
+
+        Mockito.verifyNoInteractions(mediaPersistenceService);
+    }
+
+    @Test
+    void confirmUpload_photoAtLimitBoundary_persists() {
+        Mockito.when(s3StorageService.headObject(anyString()))
+                .thenReturn(MediaServiceImpl.MAX_PHOTO_SIZE_BYTES);
+
+        mediaService.confirmUpload(inspectorId, reportId, sectionId, sectionKey, MediaKind.PHOTO);
+
+        Mockito.verify(mediaPersistenceService)
+                .saveConfirmedMedia(reportId, sectionId, sectionKey, MediaKind.PHOTO, "uploaded");
+    }
+
+    @Test
     void confirmUpload_foreignReport_doesNotTouchS3() {
         Mockito.when(reportGuard.requireEditable(reportId, inspectorId))
                 .thenThrow(new AppException(ErrorCode.REPORT_ACCESS_DENIED));

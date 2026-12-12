@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
 @Slf4j
@@ -23,7 +24,7 @@ public class S3StorageServiceImpl implements S3StorageService {
     }
 
     @Override
-    public void headObject(String s3Key) {
+    public long headObject(String s3Key) {
         try {
             HeadObjectRequest headObjectRequest = HeadObjectRequest.builder()
                     .bucket(s3Properties.bucket())
@@ -31,8 +32,17 @@ public class S3StorageServiceImpl implements S3StorageService {
                     .build();
 
             long start = System.nanoTime();
-            s3Client.headObject(headObjectRequest);
-            log.debug("S3 headObject: s3Key={}, durationMs={}", s3Key, (System.nanoTime() - start) / 1_000_000);
+            HeadObjectResponse headObjectResponse = s3Client.headObject(headObjectRequest);
+
+            Long contentLength = headObjectResponse.contentLength();
+
+            if (contentLength == null) {
+                throw new AppException(ErrorCode.UNEXPECTED_ERROR, "S3 headObject returned no content-length");
+            }
+
+            log.debug("S3 headObject: s3Key={}, durationMs={}, contentLength={}", s3Key, (System.nanoTime() - start) / 1_000_000, contentLength);
+
+            return contentLength;
 
         } catch (S3Exception e) {
             if (e.statusCode() == 404) {

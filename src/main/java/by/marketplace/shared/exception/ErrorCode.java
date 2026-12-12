@@ -114,6 +114,11 @@ public enum ErrorCode {
             "Media not found",
             HttpStatus.NOT_FOUND
     ),
+    MEDIA_TOO_LARGE(
+            "MEDIA_TOO_LARGE",
+            "Media too large",
+            HttpStatus.BAD_REQUEST
+    ),
     UNEXPECTED_ERROR(
             "UNEXPECTED_ERROR",
             "Unexpected error",

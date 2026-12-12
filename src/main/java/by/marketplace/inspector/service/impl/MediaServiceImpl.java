@@ -30,6 +30,9 @@ public class MediaServiceImpl implements MediaService {
             "video/mp4"
     );
 
+    public static final long MAX_PHOTO_SIZE_BYTES = 20L * 1024 * 1024; // 20 Mb
+    public static final long MAX_VIDEO_SIZE_BYTES = 1024L * 1024 * 1024; // 1 Gb
+
     public static final Map<String, Set<String>> CONTENT_TYPE_EXTENSIONS = Map.of(
             "image/png", Set.of("png"),
             "image/jpeg", Set.of("jpg", "jpeg"),
@@ -113,7 +116,13 @@ public class MediaServiceImpl implements MediaService {
 
         requireKeyInPlace(reportId, sectionId, s3Key);
 
-        s3StorageService.headObject(s3Key);
+        long size = s3StorageService.headObject(s3Key);
+
+        long limit = kind == MediaKind.PHOTO ? MAX_PHOTO_SIZE_BYTES : MAX_VIDEO_SIZE_BYTES;
+
+        if (size > limit) {
+            throw new AppException(ErrorCode.MEDIA_TOO_LARGE);
+        }
 
         String status = kind == MediaKind.PHOTO ? "uploaded" : "pending";
 
