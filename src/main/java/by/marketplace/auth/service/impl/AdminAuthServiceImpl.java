@@ -9,6 +9,7 @@ import by.marketplace.shared.exception.AppException;
 import by.marketplace.shared.exception.ErrorCode;
 import by.marketplace.shared.logging.LogMasks;
 import by.marketplace.shared.logging.RequestLoggingFilter;
+import by.marketplace.shared.ratelimit.DbRateLimiter;
 import dev.samstevens.totp.code.CodeVerifier;
 import dev.samstevens.totp.code.DefaultCodeGenerator;
 import dev.samstevens.totp.code.DefaultCodeVerifier;
@@ -30,22 +31,32 @@ import static by.marketplace.jooq.Tables.ADMINS;
 @Slf4j
 @Service
 public class AdminAuthServiceImpl implements AdminAuthService {
+    private static final String RATE_LIMIT_NAMESPACE = "admin-login";
+    private static final int LOGIN_ATTEMPTS_LIMIT = 5;
+    private static final int IP_ATTEMPTS_LIMIT = 20;
+    private static final int WINDOW_SECONDS = 900;
+
     private final DSLContext dsl;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final DbRateLimiter dbRateLimiter;
     private final JwtProperties jwtProperties;
     private final CodeVerifier codeVerifier = buildVerifier();
     private final SecretGenerator secretGenerator = new DefaultSecretGenerator();
 
-    public AdminAuthServiceImpl(DSLContext dsl, PasswordEncoder passwordEncoder, JwtService jwtService, JwtProperties jwtProperties) {
+    public AdminAuthServiceImpl(DSLContext dsl, PasswordEncoder passwordEncoder, JwtService jwtService, DbRateLimiter dbRateLimiter, JwtProperties jwtProperties) {
         this.dsl = dsl;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.dbRateLimiter = dbRateLimiter;
         this.jwtProperties = jwtProperties;
     }
 
     @Override
-    public AdminAuthResponse login(AdminLoginRequest req) {
+    public AdminAuthResponse login(AdminLoginRequest req, String ip) {
+        dbRateLimiter.tryConsume(RATE_LIMIT_NAMESPACE, req.email(), LOGIN_ATTEMPTS_LIMIT, WINDOW_SECONDS);
+        dbRateLimiter.tryConsume(RATE_LIMIT_NAMESPACE, ip, IP_ATTEMPTS_LIMIT, WINDOW_SECONDS);
+
         AdminsRecord admin =  requireAdminByCredentials(req.email(), req.password());
 
         if (admin.getTotpSecret() == null) {
@@ -63,11 +74,17 @@ public class AdminAuthServiceImpl implements AdminAuthService {
 
         log.info("Admin logged in: adminId={}, tokenTtlMinutes={}", admin.getId(), expirationMinutes);
 
+        dbRateLimiter.reset(RATE_LIMIT_NAMESPACE, req.email());
+        dbRateLimiter.reset(RATE_LIMIT_NAMESPACE, ip);
+
         return new AdminAuthResponse(accessToken, expirationMinutes * 60L);
     }
 
     @Override
-    public AdminTotpSetupResponse setupTotp(AdminSetupTotpRequest req) {
+    public AdminTotpSetupResponse setupTotp(AdminSetupTotpRequest req, String ip) {
+        dbRateLimiter.tryConsume(RATE_LIMIT_NAMESPACE, req.email(), LOGIN_ATTEMPTS_LIMIT, WINDOW_SECONDS);
+        dbRateLimiter.tryConsume(RATE_LIMIT_NAMESPACE, ip, IP_ATTEMPTS_LIMIT, WINDOW_SECONDS);
+
         AdminsRecord admin =  requireAdminByCredentials(req.email(), req.password());
 
         if (admin.getTotpSecret() != null) {
@@ -79,6 +96,9 @@ public class AdminAuthServiceImpl implements AdminAuthService {
         dsl.update(ADMINS).set(ADMINS.TOTP_SECRET,secret).where(ADMINS.ID.eq(admin.getId())).execute();
 
         log.info("Admin TOTP configured: adminId={}", admin.getId());
+
+        dbRateLimiter.reset(RATE_LIMIT_NAMESPACE, req.email());
+        dbRateLimiter.reset(RATE_LIMIT_NAMESPACE, ip);
 
         return new AdminTotpSetupResponse(secret, buildOtpAuthUri(req.email(), secret));
     }

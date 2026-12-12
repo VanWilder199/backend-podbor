@@ -29,6 +29,11 @@ public enum ErrorCode {
             "Too many OTP requests. Try again later",
             HttpStatus.TOO_MANY_REQUESTS
     ),
+    RATE_LIMIT_EXCEEDED(
+            "RATE_LIMIT_EXCEEDED",
+            "Rate limit exceeded. Try again later",
+            HttpStatus.TOO_MANY_REQUESTS
+    ),
     USER_NOT_FOUND(
             "USER_NOT_FOUND",
             "User not found",

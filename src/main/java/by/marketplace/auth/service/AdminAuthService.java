@@ -6,7 +6,7 @@ import java.util.UUID;
 
 public interface AdminAuthService {
 
-    AdminAuthResponse login(AdminLoginRequest req);
-    AdminTotpSetupResponse setupTotp(AdminSetupTotpRequest req);
+    AdminAuthResponse login(AdminLoginRequest req, String ip);
+    AdminTotpSetupResponse setupTotp(AdminSetupTotpRequest req, String ip);
     AdminDto getCurrentAdmin(UUID adminId);
 }
