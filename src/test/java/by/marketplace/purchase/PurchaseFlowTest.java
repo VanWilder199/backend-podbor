@@ -30,6 +30,7 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.*;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -104,6 +105,28 @@ public class PurchaseFlowTest  extends AbstractIntegrationTest {
                 ProblemDetail.class
         );
 
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody().getProperties().get("errorCode"))
+                .isEqualTo(ErrorCode.REPORT_NOT_PUBLISHED.getCode());
+    }
+
+    @Test
+    void initiatePurchase_deletedReport_shouldReturnConflict() {
+        UUID inspectorId = insertInspector();
+        UUID reportId = insertReport(inspectorId, 100000, ReportStatus.PUBLISHED.getCode());
+        UUID buyerId = insertBuyer("buyer@example.com");
+
+        dsl.update(REPORTS)
+                .set(REPORTS.DELETED_AT, OffsetDateTime.now())
+                .where(REPORTS.ID.eq(reportId))
+                .execute();
+
+        ResponseEntity<ProblemDetail> response = restTemplate.exchange(
+                "/purchases", HttpMethod.POST,
+                new HttpEntity<>(new InitiatePurchaseRequest(reportId), buyerHeaders(buyerId)),
+                ProblemDetail.class
+        );
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(response.getBody().getProperties().get("errorCode"))

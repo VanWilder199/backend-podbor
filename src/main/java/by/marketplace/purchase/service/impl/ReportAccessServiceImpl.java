@@ -38,8 +38,7 @@ public class ReportAccessServiceImpl implements ReportAccessService {
         Record row = dslContext.select(
                         REPORT_ACCESS_TOKENS.EXPIRES_AT,
                         REPORT_ACCESS_TOKENS.REVOKED_AT,
-                        PURCHASES.REPORT_ID,
-                        REPORTS.DELETED_AT
+                        PURCHASES.REPORT_ID
                 ).from(REPORT_ACCESS_TOKENS)
                 .join(PURCHASES).on(PURCHASES.ID.eq(REPORT_ACCESS_TOKENS.PURCHASES_ID))
                 .join(REPORTS).on(REPORTS.ID.eq(PURCHASES.REPORT_ID))
@@ -48,8 +47,7 @@ public class ReportAccessServiceImpl implements ReportAccessService {
 
         if (row == null
                 || row.get(REPORT_ACCESS_TOKENS.REVOKED_AT) != null
-                || row.get(REPORT_ACCESS_TOKENS.EXPIRES_AT).isBefore(OffsetDateTime.now())
-                || row.get(REPORTS.DELETED_AT) != null) {
+                || row.get(REPORT_ACCESS_TOKENS.EXPIRES_AT).isBefore(OffsetDateTime.now())) {
             throw new AppException(ErrorCode.ACCESS_TOKEN_INVALID);
         }
 

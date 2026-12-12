@@ -109,7 +109,7 @@ public class ReportAccessFlowTest extends AbstractIntegrationTest {
     }
 
     @Test
-    public void viewReport_deletedAfterPurchase_returnsNotFound() {
+    public void viewReport_deletedAfterPurchase_stillAccessible() {
         UUID inspectorId = insertInspector();
         UUID reportId = insertReport(inspectorId);
         UUID buyerId =  insertBuyer("buyer@test.com");
@@ -133,17 +133,17 @@ public class ReportAccessFlowTest extends AbstractIntegrationTest {
                 .where(REPORTS.ID.eq(reportId))
                 .execute();
 
-        ResponseEntity<ProblemDetail> after = restTemplate.exchange(
+        // удаление = снятие с продажи, купившие сохраняют доступ к отчёту
+        ResponseEntity<ReportViewDto> after = restTemplate.exchange(
                 "/reports/view?token={rawToken}",
                 HttpMethod.GET,
                 null,
-                ProblemDetail.class,
+                ReportViewDto.class,
                 rawToken
         );
 
-        assertThat(after.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
-        assertThat(after.getBody().getProperties().get("errorCode"))
-                .isEqualTo(ErrorCode.ACCESS_TOKEN_INVALID.getCode());
+        assertThat(after.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(after.getBody().id()).isEqualTo(reportId);
     }
 
     @Test

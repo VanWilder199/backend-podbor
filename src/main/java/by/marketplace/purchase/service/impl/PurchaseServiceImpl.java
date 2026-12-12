@@ -250,6 +250,7 @@ public class PurchaseServiceImpl implements PurchaseService {
                 .join(CARS).on(REPORTS.CAR_ID.eq(CARS.ID))
                 .where(REPORTS.ID.eq(reportId))
                 .and(REPORTS.STATUS.eq(ReportStatus.PUBLISHED.getCode()))
+                .and(REPORTS.DELETED_AT.isNull())
                 .fetchOne();
 
         if (report == null) {
