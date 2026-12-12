@@ -78,6 +78,7 @@ public class PurchaseFlowTest  extends AbstractIntegrationTest {
                         .thenReturn(new BePaidCheckoutResponse(new BePaidCheckoutResponse.Checkout("fake-token")));
 
         testNotificationSender.clearMessages();
+        dsl.truncate(RATE_LIMITS).cascade().execute();
         dsl.truncate(PAYMENT_DISCREPANCIES).cascade().execute();
         dsl.truncate(PURCHASES).cascade().execute();
         dsl.truncate(IDEMPOTENCY_KEYS).cascade().execute();

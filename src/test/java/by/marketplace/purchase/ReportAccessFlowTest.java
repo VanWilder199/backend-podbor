@@ -47,6 +47,7 @@ public class ReportAccessFlowTest extends AbstractIntegrationTest {
 
     @BeforeEach
     public void setUp() {
+        dsl.truncate(RATE_LIMITS).cascade().execute();
         dsl.truncate(INSPECTOR_PAYOUTS).cascade().execute();
         dsl.truncate(PAYOUT_BATCHES).cascade().execute();
         dsl.truncate(REPORT_ACCESS_TOKENS).cascade().execute();

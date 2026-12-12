@@ -5,6 +5,7 @@ import by.marketplace.auth.dto.AuthResponse;
 import by.marketplace.auth.service.JwtService;
 import by.marketplace.shared.exception.AppException;
 import by.marketplace.shared.exception.ErrorCode;
+import by.marketplace.shared.ratelimit.DbRateLimiter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,6 +41,9 @@ class AuthControllerTest {
 
     @MockitoBean
     private JwtService jwtService;
+
+    @MockitoBean
+    private DbRateLimiter dbRateLimiter;
 
     @Test
     void testSendOtp_validPhone_returns202() throws Exception {
