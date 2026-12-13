@@ -3,15 +3,46 @@ package by.marketplace.car;
 import by.marketplace.car.dto.CarParseData;
 import by.marketplace.shared.exception.AppException;
 import by.marketplace.shared.exception.ErrorCode;
+import com.sun.net.httpserver.HttpServer;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.util.concurrent.atomic.AtomicInteger;
+
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.catchThrowableOfType;
 
 public class AvByParserTest {
+
+    @Test
+    void shouldRejectRedirectWithoutFollowingIt() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicInteger requests = new AtomicInteger();
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                requests.incrementAndGet();
+                if (exchange.getRequestURI().getPath().equals("/listing")) {
+                    exchange.getResponseHeaders().set("Location", "/target");
+                    exchange.sendResponseHeaders(302, -1);
+                } else {
+                    exchange.sendResponseHeaders(200, -1);
+                }
+            }
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/listing";
+            AppException error = catchThrowableOfType(() -> avByParser.parse(url), AppException.class);
+            assertThat(requests.get()).isEqualTo(1);
+            assertThat(error.getErrorCode()).isEqualTo(ErrorCode.PARSER_ERROR);
+        } finally {
+            server.stop(0);
+        }
+    }
 
     private static final String FULL_LISTING_HTML = """
             <html>
