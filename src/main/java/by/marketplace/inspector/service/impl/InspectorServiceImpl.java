@@ -4,6 +4,7 @@ import by.marketplace.auth.dto.Channel;
 import by.marketplace.inspector.TelegramUser;
 import by.marketplace.inspector.dto.InspectorDto;
 import by.marketplace.inspector.dto.RegisterInspectorRequest;
+import by.marketplace.inspector.enums.InspectorStatus;
 import by.marketplace.inspector.mapper.InspectorMapper;
 import by.marketplace.inspector.service.InspectorService;
 import by.marketplace.jooq.tables.records.InspectorsRecord;
@@ -91,7 +92,7 @@ public class InspectorServiceImpl implements InspectorService {
          InspectorsRecord inspector = requirePendingInspector(inspectorId);
 
         dsl.update(INSPECTORS)
-                .set(INSPECTORS.STATUS, "verified")
+                .set(INSPECTORS.STATUS, InspectorStatus.VERIFIED.getCode())
                 .where(INSPECTORS.ID.eq(inspectorId))
                 .execute();
 
@@ -108,7 +109,7 @@ public class InspectorServiceImpl implements InspectorService {
         InspectorsRecord inspectorsRecord = requireNonBannedInspector(inspectorId);
 
         dsl.update(INSPECTORS)
-                .set(INSPECTORS.STATUS, "banned")
+                .set(INSPECTORS.STATUS, InspectorStatus.BANNED.getCode())
                 .where(INSPECTORS.ID.eq(inspectorId))
                 .execute();
 
@@ -120,6 +121,29 @@ public class InspectorServiceImpl implements InspectorService {
                 "Ваш аккаунт подборщика заблокирован: " + reason);
 
         return findByTelegramId(inspectorsRecord.getTelegramUserId());
+    }
+
+    @Override
+    public InspectorsRecord requireVerified(long telegramUserid) {
+        InspectorsRecord inspector = dsl.selectFrom(INSPECTORS)
+                .where(INSPECTORS.TELEGRAM_USER_ID.eq(telegramUserid))
+                .limit(1)
+                .fetchOne();
+
+
+        if (inspector == null) {
+            throw new AppException(ErrorCode.INSPECTOR_NOT_FOUND);
+        }
+
+        if (InspectorStatus.BANNED.getCode().equals(inspector.getStatus())) {
+            throw new AppException(ErrorCode.INSPECTOR_BANNED);
+        }
+
+        if (!InspectorStatus.VERIFIED.getCode().equals(inspector.getStatus())) {
+            throw new AppException(ErrorCode.INSPECTOR_NOT_VERIFIED);
+        }
+
+        return inspector;
     }
 
     private InspectorsRecord requireInspector(UUID id) {
@@ -135,7 +159,7 @@ public class InspectorServiceImpl implements InspectorService {
 
     private InspectorsRecord requirePendingInspector(UUID id) {
         InspectorsRecord inspector = requireInspector(id);
-        if (!"pending".equals(inspector.getStatus())) {
+        if (!InspectorStatus.PENDING.getCode().equals(inspector.getStatus())) {
             throw new AppException(ErrorCode.INSPECTOR_NOT_PENDING);
         }
         return inspector;
@@ -143,7 +167,7 @@ public class InspectorServiceImpl implements InspectorService {
 
     private InspectorsRecord requireNonBannedInspector(UUID id) {
         InspectorsRecord inspector = requireInspector(id);
-        if ("banned".equals(inspector.getStatus())) {
+        if (InspectorStatus.BANNED.getCode().equals(inspector.getStatus())) {
             throw new AppException(ErrorCode.INSPECTOR_ALREADY_BANNED);
         }
         return inspector;

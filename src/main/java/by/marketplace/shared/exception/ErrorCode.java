@@ -29,6 +29,11 @@ public enum ErrorCode {
             "Too many OTP requests. Try again later",
             HttpStatus.TOO_MANY_REQUESTS
     ),
+    RATE_LIMIT_EXCEEDED(
+            "RATE_LIMIT_EXCEEDED",
+            "Rate limit exceeded. Try again later",
+            HttpStatus.TOO_MANY_REQUESTS
+    ),
     USER_NOT_FOUND(
             "USER_NOT_FOUND",
             "User not found",
@@ -94,6 +99,11 @@ public enum ErrorCode {
             "Car listing not found on av.by",
             HttpStatus.NOT_FOUND
     ),
+    INVALID_AvBy_URL(
+            "INVALID_AvBy_URL",
+            "Invalid url",
+            HttpStatus.BAD_REQUEST
+    ),
     PARSER_ERROR(
             "PARSER_ERROR",
             "Failed to parse car listing",
@@ -113,6 +123,11 @@ public enum ErrorCode {
             "MEDIA_NOT_FOUND",
             "Media not found",
             HttpStatus.NOT_FOUND
+    ),
+    MEDIA_TOO_LARGE(
+            "MEDIA_TOO_LARGE",
+            "Media too large",
+            HttpStatus.BAD_REQUEST
     ),
     UNEXPECTED_ERROR(
             "UNEXPECTED_ERROR",
@@ -227,6 +242,11 @@ public enum ErrorCode {
     INSPECTOR_BANNED(
             "INSPECTOR_BANNED",
             "Inspector is banned",
+            HttpStatus.FORBIDDEN
+    ),
+    INSPECTOR_NOT_VERIFIED(
+            "INSPECTOR_NOT_VERIFIED",
+            "Inspector account is not verified",
             HttpStatus.FORBIDDEN
     ),
     ACCESS_TOKEN_INVALID(

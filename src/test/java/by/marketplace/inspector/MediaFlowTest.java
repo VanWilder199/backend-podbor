@@ -4,6 +4,7 @@ import by.marketplace.AbstractIntegrationTest;
 import by.marketplace.car.AvByParser;
 import by.marketplace.car.dto.CarParseData;
 import by.marketplace.inspector.dto.*;
+import by.marketplace.inspector.enums.InspectorStatus;
 import by.marketplace.jooq.tables.records.CarsRecord;
 import by.marketplace.jooq.tables.records.ReportMediaRecord;
 import by.marketplace.jooq.tables.records.ReportSectionRecord;
@@ -25,7 +26,6 @@ import java.util.UUID;
 
 import static by.marketplace.jooq.Tables.*;
 import static by.marketplace.jooq.Tables.REPORTS;
-import static org.assertj.core.api.Assertions.as;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 
@@ -64,10 +64,11 @@ public class MediaFlowTest  extends AbstractIntegrationTest {
                 .set(INSPECTORS.FULL_NAME, dataFillTable.fullName())
                 .set(INSPECTORS.PHONE, dataFillTable.phone())
                 .set(INSPECTORS.EMAIL, dataFillTable.email())
+                .set(INSPECTORS.STATUS, InspectorStatus.VERIFIED.getCode())
                 .returning()
                 .fetchOptional();
 
-        var request = new RegisterCarReportRequest("https://www.av.by/auto/toyota/camry/12345678901234567");
+        var request = new RegisterCarReportRequest("https://cars.av.by/auto/toyota/camry/12345678901234567");
 
         HttpEntity<RegisterCarReportRequest> requestHttpEntity = new HttpEntity<>(request,headers);
 
@@ -166,7 +167,7 @@ public class MediaFlowTest  extends AbstractIntegrationTest {
     void confirmUpload_notFound_whenFileNeverUploaded() throws Exception {
         var request = new ConfirmUploadRequest(
                 sectionId.getId(),
-                "reports/nonexistent-key.jpg",
+                "reports/" + reportId + "/sections/" + sectionId.getId() + "/nonexistent-key.jpg",
                 MediaKind.PHOTO
         );
 
@@ -248,6 +249,36 @@ public class MediaFlowTest  extends AbstractIntegrationTest {
         assertThat(media.getStatus()).isEqualTo("pending");
         assertThat(media.getKind()).isEqualTo("VIDEO");
         assertThat(media.getSectionId()).isNull();
+    }
+
+    @Test
+    void bannedInspector_cannotAccessMedia() throws Exception {
+        dsl.insertInto(INSPECTORS)
+                .set(INSPECTORS.TELEGRAM_USER_ID, InspectorUtils.SECOND_USER_ID)
+                .set(INSPECTORS.FULL_NAME, "Banned")
+                .set(INSPECTORS.PHONE, "375291111111")
+                .set(INSPECTORS.EMAIL, "banned@test.com")
+                .set(INSPECTORS.STATUS, InspectorStatus.BANNED.getCode())
+                .execute();
+
+        HttpHeaders bannedHeaders = new HttpHeaders();
+        bannedHeaders.set("X-Telegram-Data",
+                InspectorUtils.buildValidInitData(System.currentTimeMillis() / 1000, InspectorUtils.SECOND_USER_ID));
+
+        var request = new PresignedUrlRequest(null, "clip.mp4", "video/mp4");
+        HttpEntity<PresignedUrlRequest> requestHttpEntity = new HttpEntity<>(request, bannedHeaders);
+
+        ResponseEntity<ProblemDetail> response = restTemplate.exchange(
+                "/inspector/media/presigned-url/{reportId}",
+                HttpMethod.POST,
+                requestHttpEntity,
+                ProblemDetail.class,
+                this.reportId
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(response.getBody().getProperties().get("errorCode"))
+                .isEqualTo(ErrorCode.INSPECTOR_BANNED.getCode());
     }
 
 

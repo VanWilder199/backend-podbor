@@ -4,6 +4,7 @@ import by.marketplace.car.dto.CarParseData;
 import by.marketplace.shared.exception.AppException;
 import by.marketplace.shared.exception.ErrorCode;
 import lombok.extern.slf4j.Slf4j;
+import org.jsoup.Connection;
 import org.jsoup.HttpStatusException;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -32,12 +33,17 @@ public class AvByParser {
     public CarParseData parse(String url) {
         long start = System.nanoTime();
         try {
-            Document doc = Jsoup.connect(url)
+            Connection.Response response = Jsoup.connect(url)
                     .userAgent(USER_AGENT)
                     .timeout(TIMEOUT_MS)
-                    .get();
+                    .followRedirects(false)
+                    .execute();
 
-            CarParseData data = extractData(doc, url);
+            if (response.statusCode() >= 300 && response.statusCode() < 400) {
+                throw new AppException(ErrorCode.PARSER_ERROR);
+            }
+
+            CarParseData data = extractData(response.parse(), url);
             log.info("av.by parsed: url={}, durationMs={}, make={}, model={}, year={}, hasVin={}",
                     url, elapsedMs(start), data.make(), data.model(), data.year(), data.vin() != null);
             return data;

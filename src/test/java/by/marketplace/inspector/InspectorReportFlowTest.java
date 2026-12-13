@@ -7,6 +7,7 @@ import by.marketplace.car.enums.SectionKey;
 import by.marketplace.inspector.dto.CreateReportResponse;
 import by.marketplace.inspector.dto.RegisterCarReportRequest;
 import by.marketplace.inspector.dto.RegisterInspectorRequest;
+import by.marketplace.inspector.enums.InspectorStatus;
 import by.marketplace.jooq.tables.records.CarsRecord;
 import by.marketplace.jooq.tables.records.ReportSectionRecord;
 import by.marketplace.jooq.tables.records.ReportsRecord;
@@ -60,7 +61,7 @@ public class InspectorReportFlowTest  extends AbstractIntegrationTest {
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-Telegram-Data", data);
 
-        var request = new RegisterCarReportRequest("https://www.av.by/auto/toyota/camry/12345678901234567");
+        var request = new RegisterCarReportRequest("https://cars.av.by/auto/toyota/camry/12345678901234567");
 
         HttpEntity<RegisterCarReportRequest> requestHttpEntity = new HttpEntity<>(request,headers);
 
@@ -89,10 +90,11 @@ public class InspectorReportFlowTest  extends AbstractIntegrationTest {
                 .set(INSPECTORS.FULL_NAME, dataFillTable.fullName())
                 .set(INSPECTORS.PHONE, dataFillTable.phone())
                 .set(INSPECTORS.EMAIL, dataFillTable.email())
+                .set(INSPECTORS.STATUS, InspectorStatus.VERIFIED.getCode())
                 .returning()
                 .fetchOptional();
 
-        var request = new RegisterCarReportRequest("https://www.av.by/auto/toyota/camry/12345678901234567");
+        var request = new RegisterCarReportRequest("https://cars.av.by/auto/toyota/camry/12345678901234567");
 
         HttpEntity<RegisterCarReportRequest> requestHttpEntity = new HttpEntity<>(request,headers);
 

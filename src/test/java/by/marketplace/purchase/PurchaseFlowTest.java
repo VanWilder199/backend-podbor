@@ -4,13 +4,19 @@ import by.marketplace.AbstractIntegrationTest;
 import by.marketplace.TestNotificationSender;
 import by.marketplace.auth.service.JwtService;
 import by.marketplace.car.enums.ReportStatus;
+import by.marketplace.jooq.tables.PaymentDiscrepancies;
+import by.marketplace.jooq.tables.records.PaymentDiscrepanciesRecord;
 import by.marketplace.jooq.tables.records.PurchasesRecord;
 import by.marketplace.purchase.bepaid.BePaidCheckoutResponse;
 import by.marketplace.purchase.bepaid.BePaidClient;
 import by.marketplace.purchase.dto.InitiatePurchaseRequest;
 import by.marketplace.purchase.dto.InitiatePurchaseResponse;
 import by.marketplace.purchase.dto.PurchaseDto;
+import by.marketplace.purchase.enums.DiscrepancyKind;
+import by.marketplace.purchase.enums.DiscrepancySource;
+import by.marketplace.purchase.enums.PurchaseStatus;
 import by.marketplace.purchase.service.PayoutService;
+import by.marketplace.purchase.service.PurchaseService;
 import by.marketplace.shared.exception.AppException;
 import by.marketplace.shared.exception.ErrorCode;
 import by.marketplace.utils.InspectorUtils;
@@ -24,6 +30,7 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.*;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -39,6 +46,7 @@ public class PurchaseFlowTest  extends AbstractIntegrationTest {
     private final BePaidReconcileService reconcileService;
     private final PayoutBatchScheduler payoutBatchScheduler;
     private final PayoutService payoutService;
+    private final PurchaseService purchaseService;
 
     @MockitoBean
     private BePaidClient bePaidClient;
@@ -51,7 +59,8 @@ public class PurchaseFlowTest  extends AbstractIntegrationTest {
             TestNotificationSender testNotificationSender,
             BePaidReconcileService reconcileService,
             PayoutBatchScheduler payoutBatchScheduler,
-            PayoutService payoutService
+            PayoutService payoutService,
+            PurchaseService purchaseService
     ) {
         this.restTemplate = restTemplate;
         this.dsl = dsl;
@@ -60,6 +69,7 @@ public class PurchaseFlowTest  extends AbstractIntegrationTest {
         this.reconcileService = reconcileService;
         this.payoutBatchScheduler = payoutBatchScheduler;
         this.payoutService = payoutService;
+        this.purchaseService = purchaseService;
     }
 
     @BeforeEach
@@ -67,6 +77,9 @@ public class PurchaseFlowTest  extends AbstractIntegrationTest {
         Mockito.when(bePaidClient.createCheckout(Mockito.any(), Mockito.anyLong(), Mockito.any()))
                         .thenReturn(new BePaidCheckoutResponse(new BePaidCheckoutResponse.Checkout("fake-token")));
 
+        testNotificationSender.clearMessages();
+        dsl.truncate(RATE_LIMITS).cascade().execute();
+        dsl.truncate(PAYMENT_DISCREPANCIES).cascade().execute();
         dsl.truncate(PURCHASES).cascade().execute();
         dsl.truncate(IDEMPOTENCY_KEYS).cascade().execute();
         dsl.truncate(REPORT_ACCESS_TOKENS).cascade().execute();
@@ -93,6 +106,28 @@ public class PurchaseFlowTest  extends AbstractIntegrationTest {
                 ProblemDetail.class
         );
 
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody().getProperties().get("errorCode"))
+                .isEqualTo(ErrorCode.REPORT_NOT_PUBLISHED.getCode());
+    }
+
+    @Test
+    void initiatePurchase_deletedReport_shouldReturnConflict() {
+        UUID inspectorId = insertInspector();
+        UUID reportId = insertReport(inspectorId, 100000, ReportStatus.PUBLISHED.getCode());
+        UUID buyerId = insertBuyer("buyer@example.com");
+
+        dsl.update(REPORTS)
+                .set(REPORTS.DELETED_AT, OffsetDateTime.now())
+                .where(REPORTS.ID.eq(reportId))
+                .execute();
+
+        ResponseEntity<ProblemDetail> response = restTemplate.exchange(
+                "/purchases", HttpMethod.POST,
+                new HttpEntity<>(new InitiatePurchaseRequest(reportId), buyerHeaders(buyerId)),
+                ProblemDetail.class
+        );
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(response.getBody().getProperties().get("errorCode"))
@@ -226,6 +261,107 @@ public class PurchaseFlowTest  extends AbstractIntegrationTest {
 
          assertThat(payouts).isEqualTo(1);
 
+    }
+
+    @Test
+    void handleDoubleWebhook_differentUid_shouldNotCreateDoublePayoutAndToken() {
+        UUID inspectorId = insertInspector();
+        UUID reportId = insertReport(inspectorId, 100000, ReportStatus.PUBLISHED.getCode());
+        UUID buyerId = insertBuyer("buyer@example.com");
+        UUID purchaseId = insertPurchase(reportId, buyerId,"pending", "fake-token");
+
+        HttpHeaders headers = new HttpHeaders();
+
+        headers.set("Authorization", "Basic dGVzdDp0ZXN0"); // Base64(test:test) =dGVzdDp0ZXN0,
+
+        HttpEntity<String> body = new HttpEntity<>(
+                "{\"transaction\":{\"uid\":\"unique-uid-1\",\"status\":\"successful\","
+                        + "\"amount\":100000,\"currency\":\"BYN\",\"tracking_id\":\"" + purchaseId + "\"}}",
+                headers
+
+        );
+
+        ResponseEntity<Void> response = restTemplate.exchange(
+                "/webhooks/bepaid",
+                HttpMethod.POST,
+                body,
+                Void.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        PurchasesRecord purchasesRecord = dsl.selectFrom(PURCHASES)
+                .where(PURCHASES.ID.eq(purchaseId))
+                .fetchOne();
+
+        assertThat(purchasesRecord.getStatus()).isEqualTo("paid");
+        assertThat(purchasesRecord.getPaidAt()).isNotNull();
+
+        HttpEntity<String> body2 = new HttpEntity<>(
+                "{\"transaction\":{\"uid\":\"unique-uid-2\",\"status\":\"successful\","
+                        + "\"amount\":100000,\"currency\":\"BYN\",\"tracking_id\":\"" + purchaseId + "\"}}",
+                headers
+
+        );
+
+        ResponseEntity<Void> response2 = restTemplate.exchange(
+                "/webhooks/bepaid",
+                HttpMethod.POST,
+                body2,
+                Void.class
+        );
+
+        assertThat(response2.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+
+        Integer token2 = dsl.fetchCount(
+                dsl.selectFrom(REPORT_ACCESS_TOKENS).where(REPORT_ACCESS_TOKENS.PURCHASES_ID.eq(purchaseId))
+        );
+
+        assertThat(token2).isEqualTo(1);
+
+        int payouts = dsl.fetchCount(
+                dsl.selectFrom(INSPECTOR_PAYOUTS)
+                        .where(INSPECTOR_PAYOUTS.PURCHASE_ID.eq(purchaseId)));
+
+        assertThat(payouts).isEqualTo(1);
+
+    }
+
+    @Test
+    void applySuccessfulPaymentTwice_shouldNotPayDoubleForOnePurchase() {
+        UUID inspectorId = insertInspector();
+        UUID reportId = insertReport(inspectorId, 100000, ReportStatus.PUBLISHED.getCode());
+        UUID buyerId = insertBuyer("buyer1@example.com");
+        UUID purchaseId = insertPurchase(reportId, buyerId, PurchaseStatus.PENDING.getCode(), "token1");
+
+        // запись читаем один раз: второй вызов получает устаревший статус pending, как при гонке вебхука и reconcile
+        PurchasesRecord purchasesRecord = dsl.selectFrom(PURCHASES)
+                .where(PURCHASES.ID.eq(purchaseId))
+                .fetchOne();
+
+        // сумма и валюта совпадают с покупкой, поэтому до проверки расхождений дело не доходит:
+        // второй вызов должен упереться в условный UPDATE и выйти без выплаты и токена
+        PaymentSignal signal = new PaymentSignal("uid-race", 100000, "BYN", DiscrepancySource.RECONCILE);
+
+        purchaseService.applySuccessfulPayment(purchasesRecord, signal);
+        purchaseService.applySuccessfulPayment(purchasesRecord, signal);
+
+        PurchasesRecord after = dsl.selectFrom(PURCHASES)
+                .where(PURCHASES.ID.eq(purchaseId))
+                .fetchOne();
+
+        int payouts = dsl.fetchCount(
+                dsl.selectFrom(INSPECTOR_PAYOUTS)
+                        .where(INSPECTOR_PAYOUTS.PURCHASE_ID.eq(purchaseId)));
+
+        int tokens = dsl.fetchCount(
+                dsl.selectFrom(REPORT_ACCESS_TOKENS)
+                        .where(REPORT_ACCESS_TOKENS.PURCHASES_ID.eq(purchaseId)));
+
+        assertThat(after.getStatus()).isEqualTo(PurchaseStatus.PAID.getCode());
+        assertThat(payouts).isEqualTo(1);
+        assertThat(tokens).isEqualTo(1);
     }
 
     @Test
@@ -410,6 +546,227 @@ public class PurchaseFlowTest  extends AbstractIntegrationTest {
         int tokens = dsl.fetchCount(
                 dsl.selectFrom(REPORT_ACCESS_TOKENS).where(REPORT_ACCESS_TOKENS.PURCHASES_ID.eq(purchaseId)));
         assertThat(tokens).isZero();
+    }
+
+    @Test
+    void  handleWebhook_amountMismatch_shouldSetRequiresReviewAndSaveDiscrepancy() {
+        UUID inspectorId = insertInspector();
+        UUID reportId = insertReport(inspectorId, 100000, ReportStatus.PUBLISHED.getCode());
+        UUID buyerId = insertBuyer("buyer@example.com");
+        UUID purchaseId = insertPurchase(reportId, buyerId,"pending", "fake-token");
+
+        HttpHeaders headers = new HttpHeaders();
+
+        headers.set("Authorization", "Basic dGVzdDp0ZXN0"); // Base64(test:test) =dGVzdDp0ZXN0,
+
+        HttpEntity<String> body = new HttpEntity<>(
+                "{\"transaction\":{\"uid\":\"unique-uid-1\",\"status\":\"successful\","
+                        + "\"amount\":99999,\"currency\":\"BYN\",\"tracking_id\":\"" + purchaseId + "\"}}",
+                headers
+
+        );
+
+        ResponseEntity<ProblemDetail> response = restTemplate.exchange(
+                "/webhooks/bepaid",
+                HttpMethod.POST,
+                body,
+                ProblemDetail.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        PurchasesRecord purchasesRecord = dsl.selectFrom(PURCHASES)
+                .where(PURCHASES.ID.eq(purchaseId))
+                .fetchOne();
+
+        assertThat(purchasesRecord.getStatus()).isEqualTo(PurchaseStatus.REQUIRES_REVIEW.getCode());
+        assertThat(purchasesRecord.getPaidAt()).isNull();
+
+        PaymentDiscrepanciesRecord paymentDiscrepancies = dsl.selectFrom(PAYMENT_DISCREPANCIES)
+                .where(PAYMENT_DISCREPANCIES.PURCHASE_ID.eq(purchaseId))
+                .fetchOne();
+
+        assertThat(paymentDiscrepancies.getKind()).isEqualTo(DiscrepancyKind.AMOUNT_MISMATCH.getCode());
+        assertThat(paymentDiscrepancies.getActualAmount()).isEqualTo(99999L);
+        assertThat(paymentDiscrepancies.getExpectedAmount()).isEqualTo(100000L);
+
+        Long payout = dsl.select(INSPECTOR_PAYOUTS.AMOUNT_BYN)
+                .from(INSPECTOR_PAYOUTS)
+                .where(INSPECTOR_PAYOUTS.PURCHASE_ID.eq(purchaseId))
+                .fetchOne(INSPECTOR_PAYOUTS.AMOUNT_BYN);
+
+        assertThat(payout).isNull();
+
+        Integer token = dsl.fetchCount(
+                dsl.selectFrom(REPORT_ACCESS_TOKENS).where(REPORT_ACCESS_TOKENS.PURCHASES_ID.eq(purchaseId))
+        );
+
+        assertThat(token).isZero();
+
+        assertThat(testNotificationSender.getMessages()).isEmpty();
+    }
+
+    @Test
+    void handleWebhook_currencyMismatch_shouldSetRequiresReviewAndSaveDiscrepancy() {
+        UUID inspectorId = insertInspector();
+        UUID reportId = insertReport(inspectorId, 100000, ReportStatus.PUBLISHED.getCode());
+        UUID buyerId = insertBuyer("buyer@example.com");
+        UUID purchaseId = insertPurchase(reportId, buyerId, "pending", "fake-token");
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Authorization", "Basic dGVzdDp0ZXN0");
+
+        HttpEntity<String> body = new HttpEntity<>(
+                "{\"transaction\":{\"uid\":\"unique-uid-cur\",\"status\":\"successful\","
+                        + "\"amount\":100000,\"currency\":\"USD\",\"tracking_id\":\"" + purchaseId + "\"}}",
+                headers
+        );
+
+        ResponseEntity<Void> response = restTemplate.exchange(
+                "/webhooks/bepaid",
+                HttpMethod.POST,
+                body,
+                Void.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        PurchasesRecord purchasesRecord = dsl.selectFrom(PURCHASES)
+                .where(PURCHASES.ID.eq(purchaseId))
+                .fetchOne();
+        assertThat(purchasesRecord.getStatus()).isEqualTo(PurchaseStatus.REQUIRES_REVIEW.getCode());
+        assertThat(purchasesRecord.getPaidAt()).isNull();
+
+        PaymentDiscrepanciesRecord discrepancy = dsl.selectFrom(PAYMENT_DISCREPANCIES)
+                .where(PAYMENT_DISCREPANCIES.PURCHASE_ID.eq(purchaseId))
+                .fetchOne();
+        assertThat(discrepancy).isNotNull();
+        assertThat(discrepancy.getKind()).isEqualTo(DiscrepancyKind.CURRENCY_MISMATCH.getCode());
+        assertThat(discrepancy.getActualCurrency()).isEqualTo("USD");
+        assertThat(discrepancy.getExpectedCurrency()).isEqualTo("BYN");
+
+        Long payout = dsl.select(INSPECTOR_PAYOUTS.AMOUNT_BYN)
+                .from(INSPECTOR_PAYOUTS)
+                .where(INSPECTOR_PAYOUTS.PURCHASE_ID.eq(purchaseId))
+                .fetchOne(INSPECTOR_PAYOUTS.AMOUNT_BYN);
+        assertThat(payout).isNull();
+
+        Integer token = dsl.fetchCount(
+                dsl.selectFrom(REPORT_ACCESS_TOKENS).where(REPORT_ACCESS_TOKENS.PURCHASES_ID.eq(purchaseId))
+        );
+        assertThat(token).isZero();
+
+        assertThat(testNotificationSender.getMessages()).isEmpty();
+    }
+
+    @Test
+    void handleWebhook_lateFailed_afterPaid_shouldKeepPaidAndRecordUnexpectedStatus() {
+        UUID inspectorId = insertInspector();
+        UUID reportId = insertReport(inspectorId, 100000, ReportStatus.PUBLISHED.getCode());
+        UUID buyerId = insertBuyer("buyer@example.com");
+        UUID purchaseId = insertPurchase(reportId, buyerId, "paid", "fake-token");
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Authorization", "Basic dGVzdDp0ZXN0");
+
+        HttpEntity<String> body = new HttpEntity<>(
+                "{\"transaction\":{\"uid\":\"unique-uid-late-fail\",\"status\":\"failed\","
+                        + "\"amount\":100000,\"currency\":\"BYN\",\"tracking_id\":\"" + purchaseId + "\"}}",
+                headers
+        );
+
+        ResponseEntity<Void> response = restTemplate.exchange(
+                "/webhooks/bepaid",
+                HttpMethod.POST,
+                body,
+                Void.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        // поздний failed НЕ должен откатить оплату
+        PurchasesRecord purchasesRecord = dsl.selectFrom(PURCHASES)
+                .where(PURCHASES.ID.eq(purchaseId))
+                .fetchOne();
+        assertThat(purchasesRecord.getStatus()).isEqualTo(PurchaseStatus.PAID.getCode());
+
+        // но зафиксировано расхождение unexpected_status (expected=pending, actual=paid)
+        PaymentDiscrepanciesRecord discrepancy = dsl.selectFrom(PAYMENT_DISCREPANCIES)
+                .where(PAYMENT_DISCREPANCIES.PURCHASE_ID.eq(purchaseId))
+                .fetchOne();
+        assertThat(discrepancy).isNotNull();
+        assertThat(discrepancy.getKind()).isEqualTo(DiscrepancyKind.UNEXPECTED_STATUS.getCode());
+        assertThat(discrepancy.getExpectedStatus()).isEqualTo(PurchaseStatus.PENDING.getCode());
+        assertThat(discrepancy.getActualStatus()).isEqualTo(PurchaseStatus.PAID.getCode());
+    }
+
+    @Test
+    void handleWebhook_unknownPurchase_shouldSaveUnknownPurchaseDiscrepancy() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Authorization", "Basic dGVzdDp0ZXN0");
+
+        HttpEntity<String> body = new HttpEntity<>(
+                "{\"transaction\":{\"uid\":\"unique-uid-unknown\",\"status\":\"successful\","
+                        + "\"amount\":100000,\"currency\":\"BYN\",\"tracking_id\":\"not-a-uuid\"}}",
+                headers
+        );
+
+        ResponseEntity<Void> response = restTemplate.exchange(
+                "/webhooks/bepaid",
+                HttpMethod.POST,
+                body,
+                Void.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        PaymentDiscrepanciesRecord discrepancy = dsl.selectFrom(PAYMENT_DISCREPANCIES)
+                .where(PAYMENT_DISCREPANCIES.BEPAID_UID.eq("unique-uid-unknown"))
+                .fetchOne();
+        assertThat(discrepancy).isNotNull();
+        assertThat(discrepancy.getKind()).isEqualTo(DiscrepancyKind.UNKNOWN_PURCHASE.getCode());
+        assertThat(discrepancy.getTrackingId()).isEqualTo("not-a-uuid");
+        assertThat(discrepancy.getPurchaseId()).isNull();
+    }
+
+    @Test
+    void handleWebhook_successful_onAlreadyRequiresReview_shouldRecordUnexpectedStatus() {
+        UUID inspectorId = insertInspector();
+        UUID reportId = insertReport(inspectorId, 100000, ReportStatus.PUBLISHED.getCode());
+        UUID buyerId = insertBuyer("buyer@example.com");
+        UUID purchaseId = insertPurchase(reportId, buyerId, "requires_review", "fake-token");
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Authorization", "Basic dGVzdDp0ZXN0");
+
+        HttpEntity<String> body = new HttpEntity<>(
+                "{\"transaction\":{\"uid\":\"unique-uid-rr\",\"status\":\"successful\","
+                        + "\"amount\":100000,\"currency\":\"BYN\",\"tracking_id\":\"" + purchaseId + "\"}}",
+                headers
+        );
+
+        ResponseEntity<Void> response = restTemplate.exchange(
+                "/webhooks/bepaid",
+                HttpMethod.POST,
+                body,
+                Void.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        // успех не должен перевести уже requires_review покупку в paid
+        PurchasesRecord purchasesRecord = dsl.selectFrom(PURCHASES)
+                .where(PURCHASES.ID.eq(purchaseId))
+                .fetchOne();
+        assertThat(purchasesRecord.getStatus()).isEqualTo(PurchaseStatus.REQUIRES_REVIEW.getCode());
+
+        PaymentDiscrepanciesRecord discrepancy = dsl.selectFrom(PAYMENT_DISCREPANCIES)
+                .where(PAYMENT_DISCREPANCIES.PURCHASE_ID.eq(purchaseId))
+                .fetchOne();
+        assertThat(discrepancy).isNotNull();
+        assertThat(discrepancy.getKind()).isEqualTo(DiscrepancyKind.UNEXPECTED_STATUS.getCode());
+        assertThat(discrepancy.getExpectedStatus()).isEqualTo(PurchaseStatus.PENDING.getCode());
+        assertThat(discrepancy.getActualStatus()).isEqualTo(PurchaseStatus.REQUIRES_REVIEW.getCode());
     }
 
     @Test

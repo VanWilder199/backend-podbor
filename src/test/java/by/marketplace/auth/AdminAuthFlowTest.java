@@ -44,11 +44,91 @@ public class AdminAuthFlowTest extends AbstractIntegrationTest {
     @BeforeEach
     void setUp() {
         dsl.truncate("admins").cascade().execute();
+        dsl.truncate("rate_limits").cascade().execute();
 
         dsl.insertInto(ADMINS)
                 .set(ADMINS.EMAIL, "admin@example.com")
                 .set(ADMINS.PASSWORD_HASH, passwordEncoder.encode("password"))
                 .execute();
+    }
+
+    @Test
+    void login_sixthFailedAttempt_returnsTooManyRequests() {
+        var request = new AdminLoginRequest("admin@example.com", "wrongPassword", "123456");
+
+        for (int i = 0; i < 5; i++) {
+            var failed = restTemplate.postForEntity(
+                    URI.create("/admin/auth/login"), request, ProblemDetail.class);
+            assertThat(failed.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+
+        var sixth = restTemplate.postForEntity(
+                URI.create("/admin/auth/login"), request, ProblemDetail.class);
+
+        assertThat(sixth.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(sixth.getBody().getProperties().get("errorCode"))
+                .isEqualTo(ErrorCode.RATE_LIMIT_EXCEEDED.toString());
+    }
+
+    @Test
+    void login_afterSuccessfulLogin_resetsCounter() throws CodeGenerationException {
+        dsl.insertInto(ADMINS)
+                .set(ADMINS.EMAIL, "admin2@example.com")
+                .set(ADMINS.PASSWORD_HASH, passwordEncoder.encode("password"))
+                .set(ADMINS.TOTP_SECRET, "secret")
+                .execute();
+
+        var failed = new AdminLoginRequest("admin2@example.com", "wrongPassword", "123456");
+
+        for (int i = 0; i < 3; i++) {
+            var attempt = restTemplate.postForEntity(
+                    URI.create("/admin/auth/login"), failed, ProblemDetail.class);
+            assertThat(attempt.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+
+        CodeGenerator codeGenerator = new DefaultCodeGenerator();
+        String code = codeGenerator.generate("secret", Instant.now().getEpochSecond() / 30);
+
+        var success = restTemplate.postForEntity(
+                URI.create("/admin/auth/login"),
+                new AdminLoginRequest("admin2@example.com", "password", code),
+                AdminAuthResponse.class
+        );
+        assertThat(success.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        // успешный логин сбросил счётчик: снова доступно 5 попыток
+        for (int i = 0; i < 5; i++) {
+            var attempt = restTemplate.postForEntity(
+                    URI.create("/admin/auth/login"), failed, ProblemDetail.class);
+            assertThat(attempt.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+
+        var sixth = restTemplate.postForEntity(
+                URI.create("/admin/auth/login"), failed, ProblemDetail.class);
+        assertThat(sixth.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(sixth.getBody().getProperties().get("errorCode"))
+                .isEqualTo(ErrorCode.RATE_LIMIT_EXCEEDED.toString());
+    }
+
+    @Test
+    void setupTotp_doesNotBypassLoginLimit() {
+        var setupRequest = new AdminSetupTotpRequest("admin@example.com", "wrongPassword");
+
+        for (int i = 0; i < 5; i++) {
+            var failed = restTemplate.postForEntity(
+                    URI.create("/admin/auth/setup-totp"), setupRequest, ProblemDetail.class);
+            assertThat(failed.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+
+        var loginAttempt = restTemplate.postForEntity(
+                URI.create("/admin/auth/login"),
+                new AdminLoginRequest("admin@example.com", "wrongPassword", "123456"),
+                ProblemDetail.class
+        );
+
+        assertThat(loginAttempt.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(loginAttempt.getBody().getProperties().get("errorCode"))
+                .isEqualTo(ErrorCode.RATE_LIMIT_EXCEEDED.toString());
     }
 
 
@@ -194,7 +274,7 @@ public class AdminAuthFlowTest extends AbstractIntegrationTest {
 
     @Test
     void adminMe_shouldReturnUnauthorized_withoutToken() {
-        var response = restTemplate.getForEntity("/admin/", Void.class);
+        var response = restTemplate.getForEntity("/admin/me", Void.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
@@ -209,7 +289,7 @@ public class AdminAuthFlowTest extends AbstractIntegrationTest {
         HttpEntity<Void> requestEntity = new HttpEntity<>(headers);
 
         var response = restTemplate.exchange(
-                "/admin/",
+                "/admin/me",
                 HttpMethod.GET,
                 requestEntity,
                 ProblemDetail.class
@@ -244,7 +324,7 @@ public class AdminAuthFlowTest extends AbstractIntegrationTest {
         HttpEntity<Void> requestEntity = new HttpEntity<>(headers);
 
         var response = restTemplate.exchange(
-                "/admin/",
+                "/admin/me",
                 HttpMethod.GET,
                 requestEntity,
                 AdminDto.class

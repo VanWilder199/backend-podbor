@@ -20,7 +20,7 @@ import static by.marketplace.jooq.tables.Cars.CARS;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 
 public class CarServiceTest {
-    private String url = "https://www.av.by/auto/123456789";
+    private String url = "https://cars.av.by/auto/123456789";
     private UUID existingId = UUID.randomUUID();
 
     private CarServiceImpl carService;

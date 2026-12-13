@@ -5,6 +5,7 @@ import by.marketplace.car.AvByParser;
 import by.marketplace.car.dto.*;
 import by.marketplace.car.enums.ItemStatus;
 import by.marketplace.inspector.dto.*;
+import by.marketplace.inspector.enums.InspectorStatus;
 import by.marketplace.jooq.tables.records.ReportMediaRecord;
 import by.marketplace.shared.exception.ErrorCode;
 import by.marketplace.utils.InspectorUtils;
@@ -63,10 +64,11 @@ public class ReportContentFlowTest  extends AbstractIntegrationTest {
                 .set(INSPECTORS.FULL_NAME, dataFillTable.fullName())
                 .set(INSPECTORS.PHONE, dataFillTable.phone())
                 .set(INSPECTORS.EMAIL, dataFillTable.email())
+                .set(INSPECTORS.STATUS, InspectorStatus.VERIFIED.getCode())
                 .returning()
                 .fetchOptional();
 
-        var request = new RegisterCarReportRequest("https://www.av.by/auto/toyota/camry/12345678901234567");
+        var request = new RegisterCarReportRequest("https://cars.av.by/auto/toyota/camry/12345678901234567");
 
         HttpEntity<RegisterCarReportRequest> requestHttpEntity = new HttpEntity<>(request,headers);
 
@@ -245,6 +247,7 @@ public class ReportContentFlowTest  extends AbstractIntegrationTest {
                 .set(INSPECTORS.FULL_NAME, "Other Inspector")
                 .set(INSPECTORS.PHONE, "375291111111")
                 .set(INSPECTORS.EMAIL, "other@test.com")
+                .set(INSPECTORS.STATUS, InspectorStatus.VERIFIED.getCode())
                 .execute();
 
         HttpHeaders otherHeaders = new HttpHeaders();
@@ -424,5 +427,86 @@ public class ReportContentFlowTest  extends AbstractIntegrationTest {
         assertThat(measurement.note()).isEqualTo("good");
 
         assertThat(body.stopFactors()).containsExactly("brakes");
+    }
+
+    @Test
+    public void getReport_returnsSectionItemsOrderedByOrderNo() {
+        var sectionRequest = new UpdateSectionRequest("test summary", List.of(
+                new SectionItemInput("x", ItemStatus.OK, null),
+                new SectionItemInput("y", ItemStatus.OK, null),
+                new SectionItemInput("z", ItemStatus.OK, null)
+        ));
+        assertThat(putSection(sectionId, sectionRequest, headers, Void.class).getStatusCode())
+                .isEqualTo(HttpStatus.NO_CONTENT);
+
+        setItemOrderNo("x", 2);
+        setItemOrderNo("y", 1);
+        setItemOrderNo("z", 0);
+
+        ReportSectionDto targetSection = getReportSection();
+
+        assertThat(targetSection.items())
+                .extracting(SectionItemDto::itemKey)
+                .containsExactly("z", "y", "x");
+    }
+
+    @Test
+    public void getReport_returnsMediaOrderedByOrderNo() {
+        String keyA = uploadAndConfirmMedia(sectionId, "a.jpg", "image/jpeg", MediaKind.PHOTO);
+        String keyB = uploadAndConfirmMedia(sectionId, "b.jpg", "image/jpeg", MediaKind.PHOTO);
+        String keyC = uploadAndConfirmMedia(sectionId, "c.jpg", "image/jpeg", MediaKind.PHOTO);
+
+        assertThat(fetchMediaOrderNo(keyA)).isEqualTo(0);
+        assertThat(fetchMediaOrderNo(keyB)).isEqualTo(1);
+        assertThat(fetchMediaOrderNo(keyC)).isEqualTo(2);
+
+        setMediaOrderNo(keyA, 2);
+        setMediaOrderNo(keyB, 1);
+        setMediaOrderNo(keyC, 0);
+
+        ReportSectionDto targetSection = getReportSection();
+
+        assertThat(targetSection.media())
+                .extracting(ReportMediaDto::s3Key)
+                .containsExactly(keyC, keyB, keyA);
+    }
+
+    private ReportSectionDto getReportSection() {
+        ResponseEntity<ReportDto> response = restTemplate.exchange(
+                "/inspector/reports/{reportId}",
+                HttpMethod.GET,
+                new HttpEntity<>(headers),
+                ReportDto.class,
+                reportId
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        return response.getBody().sections().stream()
+                .filter(s -> s.id().equals(sectionId))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private void setItemOrderNo(String itemKey, int orderNo) {
+        dsl.update(REPORT_SECTION_ITEM)
+                .set(REPORT_SECTION_ITEM.ORDER_NO, orderNo)
+                .where(REPORT_SECTION_ITEM.SECTION_ID.eq(sectionId))
+                .and(REPORT_SECTION_ITEM.ITEM_KEY.eq(itemKey))
+                .execute();
+    }
+
+    private void setMediaOrderNo(String s3Key, int orderNo) {
+        dsl.update(REPORT_MEDIA)
+                .set(REPORT_MEDIA.ORDER_NO, orderNo)
+                .where(REPORT_MEDIA.S3_KEY.eq(s3Key))
+                .execute();
+    }
+
+    private Integer fetchMediaOrderNo(String s3Key) {
+        return dsl.select(REPORT_MEDIA.ORDER_NO)
+                .from(REPORT_MEDIA)
+                .where(REPORT_MEDIA.S3_KEY.eq(s3Key))
+                .fetchOne(REPORT_MEDIA.ORDER_NO);
     }
 }

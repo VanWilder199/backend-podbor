@@ -6,11 +6,15 @@ import by.marketplace.config.AppProperties;
 import by.marketplace.jooq.tables.records.PurchasesRecord;
 import by.marketplace.jooq.tables.records.ReportsRecord;
 import by.marketplace.notification.NotificationSender;
+import by.marketplace.purchase.PaymentSignal;
 import by.marketplace.purchase.bepaid.BePaidCheckoutResponse;
 import by.marketplace.purchase.bepaid.BePaidClient;
 import by.marketplace.purchase.bepaid.BePaidWebhookPayload;
 import by.marketplace.purchase.dto.InitiatePurchaseResponse;
 import by.marketplace.purchase.dto.PurchaseDto;
+import by.marketplace.purchase.enums.DiscrepancyKind;
+import by.marketplace.purchase.enums.DiscrepancySource;
+import by.marketplace.purchase.enums.PurchaseStatus;
 import by.marketplace.purchase.service.PayoutService;
 import by.marketplace.purchase.service.PurchaseService;
 import by.marketplace.shared.exception.AppException;
@@ -84,7 +88,7 @@ public class PurchaseServiceImpl implements PurchaseService {
         PurchasesRecord existsPurchases = dslContext.selectFrom(PURCHASES)
                 .where(PURCHASES.BUYER_ID.eq(buyerId))
                 .and(PURCHASES.REPORT_ID.eq(reportId))
-                .and(PURCHASES.STATUS.in("pending", "paid"))
+                .and(PURCHASES.STATUS.in(PurchaseStatus.PENDING.getCode(), PurchaseStatus.PAID.getCode(), PurchaseStatus.REQUIRES_REVIEW.getCode()))
                 .fetchOne();
 
         if (existsPurchases != null) {
@@ -95,7 +99,7 @@ public class PurchaseServiceImpl implements PurchaseService {
                 .set(PURCHASES.BUYER_ID, buyerId)
                 .set(PURCHASES.REPORT_ID, reportId)
                 .set(PURCHASES.AMOUNT_BYN, report.get(REPORTS.PRICE_BYN))
-                .set(PURCHASES.STATUS, "pending")
+                .set(PURCHASES.STATUS, PurchaseStatus.PENDING.getCode())
                 .returning(PURCHASES.ID)
                 .fetchOne()
                 .getId();
@@ -112,7 +116,7 @@ public class PurchaseServiceImpl implements PurchaseService {
         } catch (AppException e) {
             log.warn("Checkout creation failed, purchase marked failed: purchaseId={}, reportId={}", purchaseId, reportId);
             dslContext.update(PURCHASES)
-                    .set(PURCHASES.STATUS, "failed")
+                    .set(PURCHASES.STATUS, PurchaseStatus.FAILED.getCode())
                     .where(PURCHASES.ID.eq(purchaseId))
                     .execute();
             throw e;
@@ -140,6 +144,13 @@ public class PurchaseServiceImpl implements PurchaseService {
             return;
         }
 
+        PaymentSignal signal = new PaymentSignal(
+                paylaod.transaction().uid(),
+                paylaod.transaction().amount(),
+                paylaod.transaction().currency(),
+                DiscrepancySource.WEBHOOK
+        );
+
         log.info("bePaid webhook received: bepaidUid={}, status={}, trackingId={}, amount={}, currency={}",
                 paylaod.transaction().uid(), paylaod.transaction().status(),
                 paylaod.transaction().trackingId(), paylaod.transaction().amount(),
@@ -150,13 +161,22 @@ public class PurchaseServiceImpl implements PurchaseService {
             return;
         }
 
+        String rawTrackingId = paylaod.transaction().trackingId();
+
+        if (rawTrackingId == null) {
+            log.warn("bePaid webhook without trackingId: bepaidUid={}", paylaod.transaction().uid());
+            saveUnknownPurchase(paylaod.transaction(), null);
+            return;
+        }
+
         UUID id;
 
         try {
-             id = UUID.fromString(paylaod.transaction().trackingId());
+            id = UUID.fromString(rawTrackingId);
         } catch (IllegalArgumentException e) {
             log.warn("bePaid webhook with invalid trackingId: bepaidUid={}, trackingId={}",
-                    paylaod.transaction().uid(), truncate(paylaod.transaction().trackingId()));
+                    paylaod.transaction().uid(), truncate(rawTrackingId));
+            saveUnknownPurchase(paylaod.transaction(), rawTrackingId);
             return;
         }
 
@@ -168,26 +188,39 @@ public class PurchaseServiceImpl implements PurchaseService {
             log.error("bePaid webhook for unknown purchase: bepaidUid={}, trackingId={}, status={}, amount={}",
                     paylaod.transaction().uid(), paylaod.transaction().trackingId(),
                     paylaod.transaction().status(), paylaod.transaction().amount());
+            saveUnknownPurchase(paylaod.transaction(), rawTrackingId);
             return;
         }
 
         String status = paylaod.transaction().status();
 
         if ("successful".equals(status)) {
-            long expected = purchasesRecord.getAmountByn();
-            long actual = paylaod.transaction().amount();
-            if (expected != actual) {
-                log.warn("bePaid webhook amount mismatch: purchaseId={}, expected={}, actual={}",
-                        purchasesRecord.getId(), expected, actual);
-            }
-            applySuccessfulPayment(purchasesRecord);
+            applySuccessfulPayment(purchasesRecord, signal);
         } else if ("failed".equals(status) || "expired".equals(status)) {
-            dslContext.update(PURCHASES)
-                    .set(PURCHASES.STATUS, "failed")
+            int result = dslContext.update(PURCHASES)
+                    .set(PURCHASES.STATUS, PurchaseStatus.FAILED.getCode())
                     .where(PURCHASES.ID.eq(purchasesRecord.getId()))
+                    .and(PURCHASES.STATUS.eq(PurchaseStatus.PENDING.getCode()))
                     .execute();
-            log.info("Purchase marked failed: purchaseId={}, bepaidUid={}, bepaidStatus={}, previousStatus={}",
-                    purchasesRecord.getId(), paylaod.transaction().uid(), status, purchasesRecord.getStatus());
+
+            if (result == 1) {
+                log.info("Purchase marked failed: purchaseId={}, bepaidUid={}, bepaidStatus={}, previousStatus={}",
+                        purchasesRecord.getId(), paylaod.transaction().uid(), status, purchasesRecord.getStatus());
+            } else {
+                String actualStatus = dslContext.select(PURCHASES.STATUS)
+                        .from(PURCHASES)
+                        .where(PURCHASES.ID.eq(id))
+                        .fetchOne(PURCHASES.STATUS);
+
+                if (PurchaseStatus.PAID.getCode().equals(actualStatus)
+                        || PurchaseStatus.REQUIRES_REVIEW.getCode().equals(actualStatus)) {
+                    saveDiscrepancy(purchasesRecord, signal, DiscrepancyKind.UNEXPECTED_STATUS,
+                            PurchaseStatus.PENDING.getCode(), actualStatus);
+                } else {
+                    log.info("bePaid webhook ignored, purchase already {}: purchaseId={}, bepaidUid={}",
+                            actualStatus, purchasesRecord.getId(), paylaod.transaction().uid());
+                }
+            }
         } else {
             log.info("Ignoring bePaid webhook with unknown status: purchaseId={}, bepaidUid={}, bepaidStatus={}",
                     purchasesRecord.getId(), paylaod.transaction().uid(), status);
@@ -217,6 +250,7 @@ public class PurchaseServiceImpl implements PurchaseService {
                 .join(CARS).on(REPORTS.CAR_ID.eq(CARS.ID))
                 .where(REPORTS.ID.eq(reportId))
                 .and(REPORTS.STATUS.eq(ReportStatus.PUBLISHED.getCode()))
+                .and(REPORTS.DELETED_AT.isNull())
                 .fetchOne();
 
         if (report == null) {
@@ -260,8 +294,9 @@ public class PurchaseServiceImpl implements PurchaseService {
         }
     }
 
+    @Transactional
     @Override
-    public void applySuccessfulPayment(PurchasesRecord purchase) {
+    public void applySuccessfulPayment(PurchasesRecord purchase, PaymentSignal signal) {
         ReportsRecord report = dslContext.selectFrom(REPORTS)
                 .where(REPORTS.ID.eq(purchase.getReportId()))
                 .fetchOne();
@@ -271,22 +306,67 @@ public class PurchaseServiceImpl implements PurchaseService {
             return;
         }
 
-        String previousStatus = purchase.getStatus();
+        if (signal.amount() != purchase.getAmountByn() || !"BYN".equals(signal.currency())) {
 
-        dslContext.update(PURCHASES)
-                .set(PURCHASES.STATUS, "paid")
+            int result = dslContext.update(PURCHASES)
+                    .set(PURCHASES.STATUS, PurchaseStatus.REQUIRES_REVIEW.getCode())
+                    .where(PURCHASES.ID.eq(purchase.getId()))
+                    .and(PURCHASES.STATUS.eq(PurchaseStatus.PENDING.getCode()))
+                    .execute();
+
+            if (result == 1) {
+                DiscrepancyKind kind = signal.amount() != purchase.getAmountByn() ? DiscrepancyKind.AMOUNT_MISMATCH : DiscrepancyKind.CURRENCY_MISMATCH;
+
+                saveDiscrepancy(purchase, signal, kind, null, null);
+            } else  {
+                String status = dslContext.select(PURCHASES.STATUS)
+                        .from(PURCHASES)
+                        .where(PURCHASES.ID.eq(purchase.getId()))
+                        .fetchOne(PURCHASES.STATUS);
+
+                saveDiscrepancy(
+                        purchase,
+                        signal,
+                        DiscrepancyKind.UNEXPECTED_STATUS,
+                        PurchaseStatus.PENDING.getCode(),
+                        status
+                );
+
+            }
+
+            return;
+        }
+
+
+        int result = dslContext.update(PURCHASES)
+                .set(PURCHASES.STATUS, PurchaseStatus.PAID.getCode())
                 .set(PURCHASES.PAID_AT, OffsetDateTime.now())
                 .where(PURCHASES.ID.eq(purchase.getId()))
+                .and(PURCHASES.STATUS.eq(PurchaseStatus.PENDING.getCode()))
                 .execute();
 
-        log.info("Payment applied: purchaseId={}, reportId={}, buyerId={}, inspectorId={}, amountByn={}, previousStatus={}",
-                purchase.getId(), purchase.getReportId(), purchase.getBuyerId(),
-                report.getInspectorId(), purchase.getAmountByn(), previousStatus);
 
-        if (!"pending".equals(previousStatus)) {
-            log.warn("Payment applied to purchase in unexpected status: purchaseId={}, previousStatus={}",
-                    purchase.getId(), previousStatus);
+        if (result != 1) {
+
+            String actualStatus = dslContext.select(PURCHASES.STATUS)
+                    .from(PURCHASES)
+                    .where(PURCHASES.ID.eq(purchase.getId()))
+                    .fetchOne(PURCHASES.STATUS);
+
+            saveDiscrepancy(
+                    purchase,
+                    signal,
+                    DiscrepancyKind.UNEXPECTED_STATUS,
+                    PurchaseStatus.PENDING.getCode(),
+                    actualStatus
+            );
+
+            return;
         }
+
+        log.info("Payment applied: purchaseId={}, reportId={}, buyerId={}, inspectorId={}, amountByn={}",
+                purchase.getId(), purchase.getReportId(), purchase.getBuyerId(),
+                report.getInspectorId(), purchase.getAmountByn());
 
         payoutService.createPayout(purchase.getId(), report.getInspectorId(), purchase.getAmountByn());
 
@@ -298,13 +378,48 @@ public class PurchaseServiceImpl implements PurchaseService {
                 .fetchOne(USERS.EMAIL);
 
         if (email != null) {
-            String viewUrl = appProperties.baseUrl() + "/reports/view?token=" + rawToken;
+            String viewUrl = appProperties.frontendUrl() + "/reports/view?token=" + rawToken;
 
             notificationSender.notify(Channel.EMAIL, email, "Оплата прошла успешно! Ссылка на отчет: " + viewUrl);
         } else {
             log.info("Buyer has no email, access link not sent: purchaseId={}, buyerId={}",
                     purchase.getId(), purchase.getBuyerId());
         }
+    }
+
+    private void saveUnknownPurchase(
+            BePaidWebhookPayload.Transaction payload,
+            String trackingId
+    ) {
+        dslContext.insertInto(PAYMENT_DISCREPANCIES)
+                .set(PAYMENT_DISCREPANCIES.BEPAID_UID, payload.uid())
+                .set(PAYMENT_DISCREPANCIES.SOURCE, DiscrepancySource.WEBHOOK.getCode())
+                .set(PAYMENT_DISCREPANCIES.KIND, DiscrepancyKind.UNKNOWN_PURCHASE.getCode())
+                .set(PAYMENT_DISCREPANCIES.TRACKING_ID, trackingId)
+                .set(PAYMENT_DISCREPANCIES.ACTUAL_CURRENCY, payload.currency())
+                .set(PAYMENT_DISCREPANCIES.ACTUAL_AMOUNT, payload.amount())
+                .execute();
+    }
+
+    private void saveDiscrepancy(
+            PurchasesRecord purchase,
+            PaymentSignal signal,
+            DiscrepancyKind kind,
+            String expectedStatus,
+            String actualStatus
+    ) {
+        dslContext.insertInto(PAYMENT_DISCREPANCIES)
+                .set(PAYMENT_DISCREPANCIES.PURCHASE_ID, purchase.getId())
+                .set(PAYMENT_DISCREPANCIES.BEPAID_UID, signal.uid())
+                .set(PAYMENT_DISCREPANCIES.SOURCE, signal.source().getCode())
+                .set(PAYMENT_DISCREPANCIES.KIND, kind.getCode())
+                .set(PAYMENT_DISCREPANCIES.EXPECTED_AMOUNT, purchase.getAmountByn())
+                .set(PAYMENT_DISCREPANCIES.EXPECTED_CURRENCY, "BYN")
+                .set(PAYMENT_DISCREPANCIES.EXPECTED_STATUS, expectedStatus)
+                .set(PAYMENT_DISCREPANCIES.ACTUAL_STATUS, actualStatus)
+                .set(PAYMENT_DISCREPANCIES.ACTUAL_CURRENCY, signal.currency())
+                .set(PAYMENT_DISCREPANCIES.ACTUAL_AMOUNT, signal.amount())
+                .execute();
     }
 
     private String createAccessToken(UUID purchaseId) {

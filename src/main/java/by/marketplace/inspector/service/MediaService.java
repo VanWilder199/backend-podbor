@@ -7,10 +7,11 @@ import java.util.UUID;
 
 public interface MediaService {
     PresignedUrlResponse generatePresignateUrl(
+            UUID inspectorId,
             UUID reportId,
             UUID sectionId,
             String fileName,
             String contentType
     );
-    void confirmUpload(UUID reportId,UUID sectionId, String s3key, MediaKind kind);
+    void confirmUpload(UUID inspectorId, UUID reportId, UUID sectionId, String s3key, MediaKind kind);
 }

@@ -1,19 +1,11 @@
 package by.marketplace.admin.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-import java.time.OffsetDateTime;
-import java.util.UUID;
 
-@Schema(requiredProperties = {"reportId", "carId", "vin", "make", "model", "inspectorId", "versionNo", "submittedAt"})
+@Schema(requiredProperties = {"report", "car", "inspector"})
 public record ModerationQueueItemDto(
-        UUID reportId,
-        UUID carId,
-        String vin,
-        String make,
-        String model,
-        Integer year,
-        UUID inspectorId,
-        int versionNo,
-        OffsetDateTime submittedAt
+        ModerationQueueReportDto report,
+        ModerationQueueCarDto car,
+        ModerationQueueInspectorDto inspector
 ) {
 }

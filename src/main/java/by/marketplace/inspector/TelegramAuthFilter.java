@@ -19,6 +19,7 @@ import java.util.List;
 @Slf4j
 public class TelegramAuthFilter extends OncePerRequestFilter {
 
+    public static final String ERROR_NAME = "errorTelegram";
     private static final String HEADER_NAME = "X-Telegram-Data";
 
     private final TelegramInitDataValidator validator;
@@ -60,6 +61,7 @@ public class TelegramAuthFilter extends OncePerRequestFilter {
                 log.warn("Invalid Telegram auth: errorCode={} path={}",
                         e.getErrorCode().getCode(), request.getRequestURI());
             }
+            request.setAttribute(ERROR_NAME, e.getErrorCode());
             SecurityContextHolder.clearContext();
         }
 

@@ -3,6 +3,8 @@ package by.marketplace.purchase;
 import by.marketplace.jooq.tables.records.PurchasesRecord;
 import by.marketplace.purchase.bepaid.BePaidCheckoutStatusResponse;
 import by.marketplace.purchase.bepaid.BePaidClient;
+import by.marketplace.purchase.enums.DiscrepancySource;
+import by.marketplace.purchase.enums.PurchaseStatus;
 import by.marketplace.purchase.service.PurchaseService;
 import by.marketplace.shared.logging.RequestLoggingFilter;
 import by.marketplace.shared.service.IdempotencyService;
@@ -45,7 +47,7 @@ public class BePaidReconcileService {
 
         try {
             List<PurchasesRecord> purchases = dsl.selectFrom(PURCHASES)
-                    .where(PURCHASES.STATUS.eq("pending"))
+                    .where(PURCHASES.STATUS.eq(PurchaseStatus.PENDING.getCode()))
                     .and(PURCHASES.CREATED_AT.lessThan(OffsetDateTime.now().minusHours(1)))
                     .and(PURCHASES.BEPAID_CHECKOUT_TOKEN.isNotNull())
                     .fetch();
@@ -67,10 +69,12 @@ public class BePaidReconcileService {
 
                     String status = response.checkout().gatewayResponse().payment().status();
                     String uid = response.checkout().gatewayResponse().payment().uid();
+                    long amount = response.checkout().gatewayResponse().payment().amount();
+                    String currency = response.checkout().gatewayResponse().payment().currency();
 
                     if (status.equals("successful")) {
                         if (idempotencyService.claim(uid)) {
-                            purchaseService.applySuccessfulPayment(purchase);
+                            purchaseService.applySuccessfulPayment(purchase, new PaymentSignal(uid,amount,currency, DiscrepancySource.RECONCILE));
                             log.info("Reconcile applied payment: purchaseId={}, bepaidUid={}",
                                     purchase.getId(), uid);
                             paid++;
@@ -80,9 +84,9 @@ public class BePaidReconcileService {
                         }
                     } else if (status.equals("failed") || status.equals("expired")) {
                         dsl.update(PURCHASES)
-                                .set(PURCHASES.STATUS, "failed")
+                                .set(PURCHASES.STATUS, PurchaseStatus.FAILED.getCode())
                                 .where(PURCHASES.ID.eq(purchase.getId()))
-                                .and(PURCHASES.STATUS.eq("pending"))
+                                .and(PURCHASES.STATUS.eq(PurchaseStatus.PENDING.getCode()))
                                 .execute();
                         log.info("Reconcile marked purchase failed: purchaseId={}, bepaidStatus={}",
                                 purchase.getId(), status);

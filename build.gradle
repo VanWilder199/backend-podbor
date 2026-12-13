@@ -107,6 +107,13 @@ dependencies {
 
 def jvmTmpDir = layout.buildDirectory.dir('tmp/jvm')
 
+tasks.withType(Test).configureEach {
+    // docker-java in Testcontainers 1.21.3 defaults to Docker API 1.32, which
+    // Docker Desktop 4.97+ (min API 1.40) rejects with 400 -> "Could not find a valid Docker environment".
+    // Pin an API version the engine still accepts.
+    systemProperty 'api.version', '1.43'
+}
+
 tasks.withType(JavaExec).configureEach {
     doFirst {
         jvmTmpDir.get().asFile.mkdirs()
