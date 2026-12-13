@@ -146,7 +146,7 @@ public class ModerationFlowTest extends AbstractIntegrationTest {
     private UUID createPendingReviewReport() throws Exception {
         HttpHeaders inspectorHeaders = inspectorHeaders();
 
-        var request = new RegisterCarReportRequest("https://www.av.by/auto/toyota/camry/12345678901234567");
+        var request = new RegisterCarReportRequest("https://cars.av.by/auto/toyota/camry/12345678901234567");
         ResponseEntity<CreateReportResponse> created = restTemplate.exchange(
                 "/inspector/reports",
                 HttpMethod.POST,

@@ -216,7 +216,7 @@ public class AdminInspectorFlowTest extends AbstractIntegrationTest {
                 "/inspector/reports",
                 HttpMethod.POST,
                 new HttpEntity<>(
-                        new RegisterCarReportRequest("https://www.av.by/auto/toyota/camry/12345678901234567"),
+                        new RegisterCarReportRequest("https://cars.av.by/auto/toyota/camry/12345678901234567"),
                         inspectorHeaders()),
                 ProblemDetail.class);
 
@@ -241,7 +241,7 @@ public class AdminInspectorFlowTest extends AbstractIntegrationTest {
                 "/inspector/reports",
                 HttpMethod.POST,
                 new HttpEntity<>(
-                        new RegisterCarReportRequest("https://www.av.by/auto/toyota/camry/12345678901234567"),
+                        new RegisterCarReportRequest("https://cars.av.by/auto/toyota/camry/12345678901234567"),
                         inspectorHeaders()),
                 ProblemDetail.class);
 

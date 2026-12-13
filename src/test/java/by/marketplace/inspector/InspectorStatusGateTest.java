@@ -32,7 +32,7 @@ import static org.mockito.ArgumentMatchers.anyString;
  */
 public class InspectorStatusGateTest extends AbstractIntegrationTest {
 
-    private static final String AVBY_URL = "https://www.av.by/auto/toyota/camry/12345678901234567";
+    private static final String AVBY_URL = "https://cars.av.by/auto/toyota/camry/12345678901234567";
 
     private final TestRestTemplate restTemplate;
     private final DSLContext dsl;

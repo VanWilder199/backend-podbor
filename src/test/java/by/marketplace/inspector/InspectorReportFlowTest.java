@@ -61,7 +61,7 @@ public class InspectorReportFlowTest  extends AbstractIntegrationTest {
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-Telegram-Data", data);
 
-        var request = new RegisterCarReportRequest("https://www.av.by/auto/toyota/camry/12345678901234567");
+        var request = new RegisterCarReportRequest("https://cars.av.by/auto/toyota/camry/12345678901234567");
 
         HttpEntity<RegisterCarReportRequest> requestHttpEntity = new HttpEntity<>(request,headers);
 
@@ -94,7 +94,7 @@ public class InspectorReportFlowTest  extends AbstractIntegrationTest {
                 .returning()
                 .fetchOptional();
 
-        var request = new RegisterCarReportRequest("https://www.av.by/auto/toyota/camry/12345678901234567");
+        var request = new RegisterCarReportRequest("https://cars.av.by/auto/toyota/camry/12345678901234567");
 
         HttpEntity<RegisterCarReportRequest> requestHttpEntity = new HttpEntity<>(request,headers);
 
