@@ -1,6 +1,7 @@
 package by.marketplace.car.service.impl;
 
 import by.marketplace.car.AvByParser;
+import by.marketplace.car.AvByUrlProcessor;
 import by.marketplace.car.dto.CarDto;
 import by.marketplace.car.dto.CarParseData;
 import by.marketplace.car.mapper.CarMapper;
@@ -25,7 +26,9 @@ public class CarServiceImpl implements CarService {
     private final AvByParser avByParser;
 
     @Override
-    public UUID findOrCreateByUrl(String url) {
+    public UUID findOrCreateByUrl(String baseUrl) {
+        String url = AvByUrlProcessor.validateAndNormalize(baseUrl);
+
         Optional<UUID> existing = dslContext.select(CARS.ID)
                 .from(CARS)
                 .where(CARS.AVBY_LISTING_URL.eq(url))

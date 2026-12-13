@@ -99,6 +99,11 @@ public enum ErrorCode {
             "Car listing not found on av.by",
             HttpStatus.NOT_FOUND
     ),
+    INVALID_AvBy_URL(
+            "INVALID_AvBy_URL",
+            "Invalid url",
+            HttpStatus.BAD_REQUEST
+    ),
     PARSER_ERROR(
             "PARSER_ERROR",
             "Failed to parse car listing",
